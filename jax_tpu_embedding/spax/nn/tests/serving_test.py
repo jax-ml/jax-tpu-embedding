@@ -393,6 +393,23 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     self.assertEqual(acts.dtype, jnp.float32)
     np.testing.assert_allclose(acts, [[2.5, 4.0], [6.25, 7.5]], rtol=1e-6)
 
+  def test_lookup_serving_gather_only_int8_table_with_gains_is_float(self):
+    table = jnp.array([[1, -2], [3, 4], [-5, 6]], dtype=jnp.int8)
+    gather_ids = jnp.array([2, 0], dtype=jnp.int32)
+    gains = jnp.array([0.5, 0.25], dtype=jnp.float32)
+    acts = nn.lookup_serving(table, gather_ids, gains=gains, is_univalent=True)
+    self.assertEqual(acts.dtype, jnp.float32)
+    np.testing.assert_allclose(acts, [[-2.5, 3.0], [0.25, -0.5]], rtol=1e-6)
+
+  def test_lookup_serving_gather_only_int8_table_without_gains_keeps_dtype(
+      self,
+  ):
+    table = jnp.array([[1, -2], [3, 4], [-5, 6]], dtype=jnp.int8)
+    gather_ids = jnp.array([2, -1], dtype=jnp.int32)
+    acts = nn.lookup_serving(table, gather_ids, is_univalent=True, pad_value=-1)
+    self.assertEqual(acts.dtype, jnp.int8)
+    np.testing.assert_array_equal(acts, [[-5, 6], [0, 0]])
+
   def test_lookup_serving_gather_only_exports_with_symbolic_batch(self):
     table = jax.ShapeDtypeStruct((10, 4), jnp.float32)
     (batch,) = jax.export.symbolic_shape("b")
