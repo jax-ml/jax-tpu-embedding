@@ -25,6 +25,7 @@ py_library(
     srcs = [
         "slot_shape.py",
     ],
+    type_checking = True,
 )
 
 py_library(
@@ -32,6 +33,7 @@ py_library(
     srcs = [
         "custom_optimizer_lowering.py",
     ],
+    type_checking = True,
     deps = [
         ":slot_shape",
         pypi_requirement("jax"),
@@ -46,6 +48,7 @@ py_library(
     srcs = [
         "embedding_spec.py",
     ],
+    type_checking = True,
     deps = [
         ":custom_optimizer_lowering",
         ":slot_shape",
@@ -67,6 +70,7 @@ py_library(
 py_library(
     name = "embedding",
     srcs = ["embedding.py"],
+    type_checking = True,
     deps = [
         ":custom_optimizer_lowering",
         ":embedding_proto_utils",
@@ -89,6 +93,7 @@ py_library(
 py_library(
     name = "embedding_proto_utils",
     srcs = ["embedding_proto_utils.py"],
+    type_checking = True,
     deps = [
         ":embedding_spec",
         "//jax_tpu_embedding/sparsecore/lib/proto:embedding_spec_py_pb2",
@@ -100,6 +105,7 @@ py_library(
 py_library(
     name = "table_stacking",
     srcs = ["table_stacking.py"],
+    type_checking = True,
     deps = [
         ":embedding_spec",
         "//jax_tpu_embedding/sparsecore/lib/proto:embedding_spec_py_pb2",
@@ -114,6 +120,7 @@ py_library(
     srcs = [
         "embedding_pipelining_utils.py",
     ],
+    type_checking = True,
     deps = [
         ":embedding",
         ":embedding_spec",
@@ -128,6 +135,7 @@ py_library(
 py_library(
     name = "nn",
     srcs = ["__init__.py"],
+    type_checking = True,
     visibility = ["//jax_tpu_embedding/sparsecore/lib:__pkg__"],
     deps = [
         ":custom_optimizer_lowering",  # buildcleaner: keep

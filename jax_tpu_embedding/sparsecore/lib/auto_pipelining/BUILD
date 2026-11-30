@@ -22,6 +22,7 @@ package(
 py_library(
     name = "utils",
     srcs = ["utils.py"],
+    type_checking = True,
     deps = [
         pypi_requirement("jax"),
         pypi_requirement("jax/extend"),
@@ -31,6 +32,7 @@ py_library(
 py_library(
     name = "decompose",
     srcs = ["decompose.py"],
+    type_checking = True,
     deps = [
         ":preprocess",
         ":utils",
@@ -42,6 +44,7 @@ py_library(
 py_library(
     name = "preprocess",
     srcs = ["preprocess.py"],
+    type_checking = True,
     deps = [
         ":utils",
         pypi_requirement("jax/extend"),
@@ -51,6 +54,7 @@ py_library(
 py_library(
     name = "auto_pipelining",
     srcs = ["auto_pipelining.py"],
+    type_checking = True,
     deps = [
         ":decompose",
         pypi_requirement("etils/epath"),

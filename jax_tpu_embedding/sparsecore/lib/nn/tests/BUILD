@@ -26,6 +26,7 @@ py_test(
         "preprocess_sparse_dense_matmul_input_test.py",
     ],
     env = {"JAX_PLATFORMS": "cpu"},
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:input_preprocessing",
         "//jax_tpu_embedding/sparsecore/lib/core/tests:test_utils",
@@ -41,6 +42,7 @@ py_test(
 py_binary(
     name = "preprocess_input_benchmarks",
     srcs = ["preprocess_input_benchmarks.py"],
+    type_checking = True,
     visibility = CORE_USERS,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:pybind_input_preprocessing",
@@ -66,6 +68,7 @@ py_test(
     ],
     env = {"JAX_PLATFORMS": "cpu"},
     main = "preprocess_input_benchmarks.py",
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:pybind_input_preprocessing",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -82,6 +85,7 @@ py_library(
     name = "test_utils",
     testonly = 1,
     srcs = ["test_utils.py"],
+    type_checking = True,
     visibility = EXTERNAL_USERS,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding_spec",
@@ -96,6 +100,7 @@ py_test(
     name = "test_utils_test",
     srcs = ["test_utils_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
+    type_checking = True,
     deps = [
         ":test_utils",
         pypi_requirement("absl/testing:absltest"),
@@ -120,6 +125,7 @@ py_test(
         "exclusive-if-local",
         "requires-tpu",
     ],
+    type_checking = True,
     deps = [
         ":test_utils",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -147,6 +153,7 @@ py_test(
         "exclusive-if-local",
         "requires-tpu",
     ],
+    type_checking = True,
     deps = [
         ":test_utils",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -206,6 +213,7 @@ py_test(
     name = "embedding_spec_test",
     srcs = ["embedding_spec_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core/primitives:sparse_dense_matmul_grad_with_adagrad",
         "//jax_tpu_embedding/sparsecore/lib/core/primitives:sparse_dense_matmul_grad_with_adagrad_momentum",
@@ -241,6 +249,7 @@ py_test(
     name = "custom_optimizer_lowering_test",
     srcs = ["custom_optimizer_lowering_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/nn:custom_optimizer_lowering",
         pypi_requirement("absl/testing:absltest"),
@@ -253,6 +262,7 @@ py_test(
     name = "embedding_pipelining_utils_test",
     srcs = ["embedding_pipelining_utils_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding_pipelining_utils",
         pypi_requirement("absl/testing:absltest"),
@@ -279,6 +289,7 @@ py_test(
         "requires-accel-hbm",
         "requires-tpu",
     ],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding_spec",

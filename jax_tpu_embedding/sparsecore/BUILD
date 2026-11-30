@@ -57,6 +57,7 @@ py_library(
         "__init__.py",
         ":version",
     ],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib",  # buildcleaner: keep
         "//jax_tpu_embedding/sparsecore/utils",  # buildcleaner: keep

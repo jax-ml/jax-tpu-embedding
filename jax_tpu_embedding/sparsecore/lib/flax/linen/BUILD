@@ -25,6 +25,7 @@ py_library(
     srcs = [
         "embed.py",
     ],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding_spec",
@@ -41,6 +42,7 @@ py_library(
     srcs = [
         "embed_optimizer.py",
     ],
+    type_checking = True,
     deps = [
         ":embed",
         pypi_requirement("jax"),
@@ -52,6 +54,7 @@ py_library(
 py_library(
     name = "linen",
     srcs = ["__init__.py"],
+    type_checking = True,
     visibility = [
         "//jax_tpu_embedding/sparsecore/lib:__pkg__",
         "//jax_tpu_embedding/sparsecore/lib/flax:__pkg__",

@@ -25,6 +25,7 @@ py_library(
     srcs = [
         "dataset.py",
     ],
+    type_checking = True,
     deps = [
         pypi_requirement("absl/logging"),
         pypi_requirement("numpy"),
@@ -36,6 +37,7 @@ py_library(
     srcs = [
         "model.py",
     ],
+    type_checking = True,
     deps = [
         pypi_requirement("flax:core"),
         pypi_requirement("jax"),
@@ -48,6 +50,7 @@ py_library(
     srcs = [
         "flax_model.py",
     ],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/flax/linen:embed",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -62,6 +65,7 @@ py_library(
     srcs = [
         "flax_nnx_model.py",
     ],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/flax/nnx:embed",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -74,6 +78,7 @@ py_library(
 py_library(
     name = "config",
     srcs = ["config.py"],
+    type_checking = True,
     deps = [
         ":dataset",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",

@@ -23,12 +23,14 @@ package(
 py_library(
     name = "fdo_client",
     srcs = ["fdo_client.py"],
+    type_checking = True,
     deps = ["//jax_tpu_embedding/sparsecore/lib/nn:embedding"],
 )
 
 py_library(
     name = "file_fdo_client",
     srcs = ["file_fdo_client.py"],
+    type_checking = True,
     deps = [
         ":fdo_client",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -43,6 +45,7 @@ py_test(
     name = "file_fdo_client_test",
     srcs = ["file_fdo_client_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
+    type_checking = True,
     deps = [
         ":file_fdo_client",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -55,6 +58,7 @@ py_test(
 py_library(
     name = "csv_file_fdo_client",
     srcs = ["csv_file_fdo_client.py"],
+    type_checking = True,
     deps = [
         ":file_fdo_client",
         pypi_requirement("absl/logging"),
@@ -65,6 +69,7 @@ py_library(
 py_test(
     name = "csv_file_fdo_client_test",
     srcs = ["csv_file_fdo_client_test.py"],
+    type_checking = True,
     deps = [
         ":csv_file_fdo_client",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -78,6 +83,7 @@ py_test(
 py_library(
     name = "fdo",
     srcs = ["__init__.py"],
+    type_checking = True,
     visibility = ["//jax_tpu_embedding/sparsecore/lib:__pkg__"],
     deps = [
         ":csv_file_fdo_client",  # buildcleaner: keep

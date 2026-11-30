@@ -103,6 +103,7 @@ tpu_py_strict_test(
 py_test(
     name = "sparse_dense_matmul_activation_unstack_test",
     srcs = ["sparse_dense_matmul_activation_unstack_test.py"],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core/primitives:sparse_dense_matmul_activation_unstack",
         pypi_requirement("absl/testing:absltest"),
@@ -113,6 +114,7 @@ py_test(
 py_test(
     name = "sparse_dense_matmul_gradient_stack_test",
     srcs = ["sparse_dense_matmul_gradient_stack_test.py"],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core/primitives:sparse_dense_matmul_gradient_stack",
         pypi_requirement("absl/testing:absltest"),

@@ -21,6 +21,7 @@ package(
 py_library(
     name = "lib",
     srcs = ["__init__.py"],
+    type_checking = True,
     visibility = ["//jax_tpu_embedding/sparsecore:__pkg__"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/auto_pipelining",  # buildcleaner: keep

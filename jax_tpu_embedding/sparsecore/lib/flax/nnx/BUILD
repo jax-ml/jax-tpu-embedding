@@ -13,12 +13,7 @@
 # limitations under the License.
 load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "EXTERNAL_USERS")
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
-load(
-    "//third_party/bazel/python:pytype.bzl",
-    "py_binary",
-    "py_library",
-    pytype_strict_test = "pytype_strict_contrib_test",
-)
+load("//third_party/bazel/python:pytype.bzl", "py_binary", "py_library", "py_test")
 
 package(
     default_applicable_licenses = ["//:license"],
@@ -30,6 +25,7 @@ py_library(
     srcs = [
         "embed.py",
     ],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding_spec",
@@ -44,6 +40,7 @@ py_library(
 py_library(
     name = "checkpoint_utils",
     srcs = ["checkpoint_utils.py"],
+    type_checking = True,
     deps = [
         ":embed",
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding",
@@ -64,6 +61,7 @@ py_library(
 py_library(
     name = "nnx",
     srcs = ["__init__.py"],
+    type_checking = True,
     visibility = [
         "//jax_tpu_embedding/sparsecore/lib:__pkg__",
         "//jax_tpu_embedding/sparsecore/lib/flax:__pkg__",
@@ -78,6 +76,7 @@ py_library(
 py_library(
     name = "offline_converter_lib",
     srcs = ["offline_converter.py"],
+    type_checking = True,
     deps = [
         ":checkpoint_utils",
         "//jax_tpu_embedding/sparsecore/utils",
@@ -93,6 +92,7 @@ py_binary(
     name = "offline_converter",
     srcs = ["offline_converter.py"],
     main = "offline_converter.py",
+    type_checking = True,
     deps = [
         ":checkpoint_utils",
         "//jax_tpu_embedding/sparsecore/utils",
@@ -107,7 +107,7 @@ py_binary(
 
 # Note that tests in //jax_tpu_embedding/sparsecore/examples/shakespeare exercise
 # checkpoints converted using this binary.
-pytype_strict_test(
+py_test(
     name = "offline_converter_test",
     timeout = "short",
     srcs = ["offline_converter.py"],
@@ -119,6 +119,7 @@ pytype_strict_test(
     ],
     data = ["//jax_tpu_embedding/sparsecore/examples/shakespeare:checkpoint_2x2x2"],
     main = "offline_converter.py",
+    type_checking = True,
     deps = [
         ":checkpoint_utils",
         "//jax_tpu_embedding/sparsecore/utils",
@@ -131,7 +132,7 @@ pytype_strict_test(
     ],
 )
 
-pytype_strict_test(
+py_test(
     name = "offline_converter_unstacked_test",
     timeout = "short",
     srcs = ["offline_converter.py"],
@@ -141,6 +142,7 @@ pytype_strict_test(
     ],
     data = ["//jax_tpu_embedding/sparsecore/examples/shakespeare:checkpoint_2x2x2"],
     main = "offline_converter.py",
+    type_checking = True,
     deps = [
         ":checkpoint_utils",
         "//jax_tpu_embedding/sparsecore/utils",

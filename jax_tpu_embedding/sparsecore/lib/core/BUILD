@@ -170,6 +170,7 @@ py_library(
     srcs = [
         "input_preprocessing.py",
     ],
+    type_checking = True,
     deps = [
         ":constants",
         ":pybind_input_preprocessing",
@@ -184,6 +185,7 @@ py_library(
     srcs = [
         "input_preprocessing_megacore.py",
     ],
+    type_checking = True,
     deps = [
         ":input_preprocessing",
         ":pybind_input_preprocessing",
@@ -198,6 +200,7 @@ py_library(
     srcs = [
         "constants.py",
     ],
+    type_checking = True,
 )
 
 # Library target.
@@ -210,6 +213,7 @@ py_library(
         ":input_preprocessing_threads",  # buildcleaner: keep
         ":input_preprocessing_util",  # buildcleaner: keep
     ],
+    type_checking = True,
     visibility = [
         "//jax_tpu_embedding/sparsecore/lib:__pkg__",
         "//jax_tpu_embedding/sparsecore/lib/core:__subpackages__",
@@ -366,6 +370,7 @@ cc_library(
 py_library(
     name = "pybind_input_preprocessing_pyi",
     pyi_srcs = ["pybind_input_preprocessing.pyi"],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/nn:embedding_spec",
         pypi_requirement("numpy"),

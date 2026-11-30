@@ -59,6 +59,7 @@ py_binary(
     ],
     main = "jax_sc_shakespeare_jit.py",
     tags = ["oss_exclude"],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:config",
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:model",
@@ -241,6 +242,7 @@ py_binary(
     ],
     main = "jax_sc_shakespeare_jit_flax_nnx.py",
     tags = ["oss_exclude"],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:config",
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:flax_nnx_model",

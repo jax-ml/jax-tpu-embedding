@@ -23,6 +23,7 @@ package(
 py_library(
     name = "flax",
     srcs = ["__init__.py"],
+    type_checking = True,
     visibility = ["//jax_tpu_embedding/sparsecore/lib:__pkg__"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/flax/linen",  # buildcleaner: keep
