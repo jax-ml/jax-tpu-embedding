@@ -43,6 +43,7 @@ class NpzFdoClientTest(absltest.TestCase):
         max_ids_per_partition={"tab_one": np.array([10, 20, 30, 40])},
         max_unique_ids_per_partition={"tab_one": np.array([1, 2, 3, 4])},
         required_buffer_size_per_sc={},
+        id_drop_counters={"tab_one": 3},
     )
     fdo_client.record(stats)
     fdo_client.publish()
@@ -58,6 +59,8 @@ class NpzFdoClientTest(absltest.TestCase):
         loaded_stats.required_buffer_size_per_sc,
         stats.required_buffer_size_per_sc,
     )
+    self.assertEqual(loaded_stats.id_drop_counters, {"tab_one": 3})
+    self.assertIsInstance(loaded_stats.id_drop_counters["tab_one"], int)
 
   def test_multiple_record(self):
     fdo_client = file_fdo_client.NPZFileFDOClient(self.base_dir)

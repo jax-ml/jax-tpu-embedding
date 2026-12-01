@@ -108,7 +108,7 @@ import dataclasses
 import functools
 import logging
 import os
-from typing import Any, Callable, Concatenate, Generic, NamedTuple, ParamSpec, TypeVar, cast
+from typing import Any, Callable, Concatenate, Generic, NamedTuple, ParamSpec, TypeVar, cast, overload
 
 from etils import epath
 import jax
@@ -232,12 +232,52 @@ def finalize_pipelining(
   return state, (carry, *res)
 
 
+@overload
 def auto_pipelining(
     fn: Callable[FunctionArgs, FunctionResults],
     out_shardings: tuple[Any, ...],
     static_argnums: tuple[int, ...] = (),
 ) -> PipeliningFunction[FunctionArgs, FunctionResults]:
+  ...
+
+
+@overload
+def auto_pipelining(
+    fn: None = None,
+    *,
+    out_shardings: tuple[Any, ...],
+    static_argnums: tuple[int, ...] = (),
+) -> Callable[
+    [Callable[FunctionArgs, FunctionResults]],
+    PipeliningFunction[FunctionArgs, FunctionResults],
+]:
+  ...
+
+
+def auto_pipelining(
+    fn: Callable[FunctionArgs, FunctionResults] | None = None,
+    out_shardings: tuple[Any, ...] = (),
+    static_argnums: tuple[int, ...] = (),
+) -> (
+    PipeliningFunction[FunctionArgs, FunctionResults]
+    | Callable[
+        [Callable[FunctionArgs, FunctionResults]],
+        PipeliningFunction[FunctionArgs, FunctionResults],
+    ]
+):
   """A decorator to transform a function for SparseCore pipelining."""
+  if fn is None:
+
+    def decorator(
+        target_fn: Callable[FunctionArgs, FunctionResults],
+    ) -> PipeliningFunction[FunctionArgs, FunctionResults]:
+      return auto_pipelining(
+          target_fn,
+          out_shardings=out_shardings,
+          static_argnums=static_argnums,
+      )
+
+    return decorator
 
   def _build_runner(carry: object, args_2: tuple[object, ...]):
     """Compile the function if it's not compiled yet."""
