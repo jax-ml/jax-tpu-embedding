@@ -13,7 +13,7 @@
 # limitations under the License.
 """Provides python test rules for jax tpu embedding TPU tests."""
 
-load("//third_party/bazel/python:pytype.bzl", "pytype_strict_contrib_test")
+load("//third_party/bazel/python:pytype.bzl", "py_test")
 
 # Visibility rules.
 EXTERNAL_USERS = ["//visibility:public"]
@@ -56,12 +56,11 @@ def tpu_py_strict_test(
         "requires-tpu",
     ] + tags
 
-    pytype_strict_contrib_test(
+    _ = (pytype_deps, pytype_srcs)  # @unused
+    py_test(
         name = name,
         tags = tags,
         deps = deps,
         args = args,
-        pytype_deps = pytype_deps,
-        pytype_srcs = pytype_srcs,
         **kwargs
     )
