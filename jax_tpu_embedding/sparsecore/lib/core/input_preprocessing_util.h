@@ -436,27 +436,26 @@ struct StatsPerDevice {
   int dropped_id_count;
 };
 
-template <bool kPerDevice = false>
 inline void ValidateMaxIdsOrDie(
-    const int32_t observed_max_ids,
-    const int32_t observed_max_unique_ids, const int32_t max_ids,
-    const int32_t max_unique_ids, const absl::string_view stacked_table_name,
-    const bool allow_id_dropping) {
-  constexpr absl::string_view kUnit = kPerDevice ? "device" : "partition";
+    const int32_t observed_max_ids, const int32_t observed_max_unique_ids,
+    const int32_t max_ids, const int32_t max_unique_ids,
+    const absl::string_view stacked_table_name, const bool allow_id_dropping,
+    const bool per_device = false, const bool aligned = false) {
+  const absl::string_view unit = per_device ? "device" : "partition";
+  const absl::string_view kind = aligned ? "aligned " : "max ";
   // If id dropping is allowed, we log a warning if the observed max ids is
   // greater than the set max ids.
   if (observed_max_ids > max_ids) {
     if (allow_id_dropping) {
       LOG(WARNING) << "Allowing ID dropping for table: " << stacked_table_name
-                   << " observed max ids per " << kUnit << ": "
-                   << observed_max_ids
-                   << " is greater than the set max ids per " << kUnit << ": "
-                   << max_ids;
+                   << " observed " << kind << "ids per " << unit << ": "
+                   << observed_max_ids << " is greater than the set " << kind
+                   << "ids per " << unit << ": " << max_ids;
     } else {
-      LOG(FATAL) << "Observed max ids per " << kUnit << ": " << observed_max_ids
-                 << " for table: " << stacked_table_name
-                 << " is greater than the set max ids per " << kUnit << ": "
-                 << max_ids
+      LOG(FATAL) << "Observed " << kind << "ids per " << unit << ": "
+                 << observed_max_ids << " for table: " << stacked_table_name
+                 << " is greater than the set " << kind << "ids per " << unit
+                 << ": " << max_ids
                  << ". Use `allow_id_dropping` or increase the "
                     "`max_ids_per_partition`. You could also try to reduce the "
                     "batch size.";
@@ -465,16 +464,16 @@ inline void ValidateMaxIdsOrDie(
   if (observed_max_unique_ids > max_unique_ids) {
     if (allow_id_dropping) {
       LOG(WARNING) << "Allowing ID dropping for table: " << stacked_table_name
-                   << " observed max unique ids per " << kUnit << ": "
-                   << observed_max_unique_ids
-                   << " is greater than the set max unique ids per " << kUnit
-                   << ": " << max_unique_ids;
+                   << " observed " << kind << "unique ids per " << unit << ": "
+                   << observed_max_unique_ids << " is greater than the set "
+                   << kind << "unique ids per " << unit << ": "
+                   << max_unique_ids;
     } else {
-      LOG(FATAL) << "Observed max unique ids per " << kUnit << ": "
+      LOG(FATAL) << "Observed " << kind << "unique ids per " << unit << ": "
                  << observed_max_unique_ids
                  << " for table: " << stacked_table_name
-                 << " is greater than the set max unique ids per " << kUnit
-                 << ": " << max_unique_ids
+                 << " is greater than the set " << kind << "unique ids per "
+                 << unit << ": " << max_unique_ids
                  << ". Use `allow_id_dropping` or increase the "
                     "`max_unique_ids_per_partition`. You could also try to "
                     "reduce the batch size.";
@@ -482,25 +481,26 @@ inline void ValidateMaxIdsOrDie(
   }
 }
 
-template <bool kPerDevice = false>
 inline void LogIfDeviceMinibatchingRequired(
-    const int32_t observed_max_ids,
-    const int32_t observed_max_unique_ids, const int32_t max_ids,
-    const int32_t max_unique_ids, const absl::string_view stacked_table_name) {
-  constexpr absl::string_view kUnit = kPerDevice ? "device" : "partition";
-  if (observed_max_ids > max_ids) {
+    const int32_t observed_max_ids_per_partition,
+    const int32_t observed_max_unique_ids_per_partition,
+    const int32_t max_ids_per_partition,
+    const int32_t max_unique_ids_per_partition,
+    const absl::string_view stacked_table_name) {
+  if (observed_max_ids_per_partition > max_ids_per_partition) {
     LOG_EVERY_N_SEC(WARNING, 300)
         << "Device minibatching required for table: " << stacked_table_name
-        << " observed max ids per " << kUnit << ": " << observed_max_ids
-        << " is greater than the set max ids per " << kUnit << ": " << max_ids;
+        << " observed max ids per partition: " << observed_max_ids_per_partition
+        << " is greater than the set max ids per partition: "
+        << max_ids_per_partition;
   }
-  if (observed_max_unique_ids > max_unique_ids) {
+  if (observed_max_unique_ids_per_partition > max_unique_ids_per_partition) {
     LOG_EVERY_N_SEC(WARNING, 300)
         << "Device minibatching required for table: " << stacked_table_name
-        << " observed max unique ids per " << kUnit << ": "
-        << observed_max_unique_ids
-        << " is greater than the set max unique ids per " << kUnit << ": "
-        << max_unique_ids;
+        << " observed max unique ids per partition: "
+        << observed_max_unique_ids_per_partition
+        << " is greater than the set max unique ids per partition: "
+        << max_unique_ids_per_partition;
   }
 }
 
@@ -616,8 +616,8 @@ struct PreprocessSparseDenseMatmulInputOptions {
   // The mini-batching mode to use (kDisabled, kHost, or kDevice).
   // If kDevice, skips bucketization and host all-reduce to always produce 1
   // minibatch while enforcing per-SparseCore aligned ID and unique-ID sums
-  // across partitions (and dropping excess IDs if the static COO buffer size is
-  // exceeded).
+  // across partitions, or aggregate per-device limits when enable_megacore_csr
+  // is set (dropping excess IDs if the static COO buffer size is exceeded).
   const MinibatchingMode minibatching_mode = MinibatchingMode::kDisabled;
 
   // The batch number should be a sequential counter that is unique for each
@@ -809,9 +809,18 @@ struct MegacoreCsrOptions {
   // Row stride used to linearize embedding IDs as
   // `dest_sc * rows_per_sc + row_in_sc`. Unused if `num_sc_per_device == 1`.
   int rows_per_sc = 0;
-  // Per-device limits (`max_*_ids_per_partition * num_sc_per_device`).
-  int max_ids_per_device = std::numeric_limits<int>::max();
-  int max_unique_ids_per_device = std::numeric_limits<int>::max();
+  // In `kDisabled` mode, per-destination-device ID limit
+  // (`max_ids_per_partition * num_sc_per_device`). In `kDevice` mode,
+  // aggregate aligned ID limit across destination devices
+  // (`RoundUpTo(max_ids_per_partition, hbm_word_size_in_4b) * num_scs *
+  // num_sc_per_device`).
+  int32_t max_ids_per_device = std::numeric_limits<int32_t>::max();
+  // In `kDisabled` mode, per-destination-device unique-ID limit
+  // (`max_unique_ids_per_partition * num_sc_per_device`). In `kDevice` mode,
+  // aggregate aligned unique-ID limit across destination devices
+  // (`global_device_count * RoundUpTo(max_unique_ids_per_partition *
+  // num_sc_per_device, hbm_word_size_in_4b)`).
+  int32_t max_unique_ids_per_device = std::numeric_limits<int32_t>::max();
 };
 
 // Blocking version for testing only.

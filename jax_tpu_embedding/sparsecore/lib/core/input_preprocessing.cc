@@ -347,6 +347,53 @@ using TableExtractionAndSortingPipelineVariant =
     std::variant<TableExtractionAndSortingPipeline<int32_t>,
                  TableExtractionAndSortingPipeline<int64_t>>;
 
+int32_t ClampToInt32(int64_t value) {
+  return static_cast<int32_t>(
+      std::min<int64_t>(value, std::numeric_limits<int32_t>::max()));
+}
+
+MegacoreCsrOptions ComputeMegacoreCsrOptions(
+    absl::string_view stacked_table_name,
+    absl::Span<const FeatureMetadataInStack> stacked_table_metadata,
+    const PreprocessSparseDenseMatmulInputOptions& options, int rows_per_sc) {
+  const int max_ids_per_partition =
+      MaxIdsPerPartitionForStackedTables(stacked_table_metadata);
+  const int max_unique_ids_per_partition =
+      MaxUniqueIdsPerPartitionForStackedTables(stacked_table_metadata);
+  CHECK_GT(max_ids_per_partition, 0)
+      << "max_ids_per_partition must be positive (table: " << stacked_table_name
+      << ").";
+  CHECK_GT(max_unique_ids_per_partition, 0)
+      << "max_unique_ids_per_partition must be positive (table: "
+      << stacked_table_name << ").";
+  if (options.GetMinibatchingMode() == MinibatchingMode::kDevice) {
+    const int64_t num_scs = options.GetNumScs();
+    const int32_t max_ids_per_sc =
+        ClampToInt32(xla::RoundUpTo<int64_t>(max_ids_per_partition,
+                                             options.hbm_word_size_in_4b) *
+                     num_scs);
+    const int32_t max_unique_ids_per_dest_device =
+        ClampToInt32(xla::RoundUpTo<int64_t>(
+            int64_t{max_unique_ids_per_partition} * options.num_sc_per_device,
+            options.hbm_word_size_in_4b));
+    return MegacoreCsrOptions{
+        .rows_per_sc = rows_per_sc,
+        .max_ids_per_device =
+            ClampToInt32(int64_t{max_ids_per_sc} * options.num_sc_per_device),
+        .max_unique_ids_per_device =
+            ClampToInt32(int64_t{max_unique_ids_per_dest_device} *
+                         options.global_device_count),
+    };
+  }
+  return MegacoreCsrOptions{
+      .rows_per_sc = rows_per_sc,
+      .max_ids_per_device = ClampToInt32(int64_t{max_ids_per_partition} *
+                                         options.num_sc_per_device),
+      .max_unique_ids_per_device = ClampToInt32(
+          int64_t{max_unique_ids_per_partition} * options.num_sc_per_device),
+  };
+}
+
 // Holds the state for processing a single stacked table across all local
 // devices. This includes extracted COO tensors, partitioned COO tensors,
 // CSR arrays, and statistics.
@@ -400,20 +447,8 @@ struct TableState {
               rows_per_sc, static_cast<int>(*feature_metadata.max_col_id) + 1);
         }
       }
-      const int max_ids_per_device = static_cast<int>(std::min<int64_t>(
-          int64_t{MaxIdsPerPartitionForStackedTables(stacked_table_metadata)} *
-              options.num_sc_per_device,
-          std::numeric_limits<int>::max()));
-      const int max_unique_ids_per_device = static_cast<int>(std::min<int64_t>(
-          int64_t{MaxUniqueIdsPerPartitionForStackedTables(
-              stacked_table_metadata)} *
-              options.num_sc_per_device,
-          std::numeric_limits<int>::max()));
-      megacore_csr = MegacoreCsrOptions{
-          .rows_per_sc = rows_per_sc,
-          .max_ids_per_device = max_ids_per_device,
-          .max_unique_ids_per_device = max_unique_ids_per_device,
-      };
+      megacore_csr = ComputeMegacoreCsrOptions(
+          stacked_table_name, stacked_table_metadata, options, rows_per_sc);
     }
   }
 };

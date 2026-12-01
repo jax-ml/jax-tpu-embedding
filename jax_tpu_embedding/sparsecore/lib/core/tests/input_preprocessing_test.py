@@ -1026,8 +1026,8 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
             features,
             weights,
             mesh,
-            max_ids_per_partition=64,
-            max_unique_ids_per_partition=64,
+            max_ids_per_partition=256,
+            max_unique_ids_per_partition=256,
             rows_per_sc=100,
             num_sc_per_device=2,
             hbm_word_size_in_4b=8,
@@ -1132,6 +1132,144 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
     self.assertEqual(embedding_ids[17], 1_249_999_999)
     self.assertEqual(sample_ids[17], 0)
     self.assertEqual(gains[17], 1.0)
+
+  def test_device_minibatching_allows_skewed_ids_within_aggregate_limits(self):
+    # 2 devices * 2 SCs/device = 4 global SCs, hbm_word_size_in_4b=8 =>
+    # DEVICE limits: max_device_ids = 64, max_device_unique_ids = 16.
+    mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
+    features = [[i * 4 for i in range(16)]]
+    weights = [[1.0] * 16]
+
+    row_pointers, embedding_ids, _, _ = (
+        input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
+            features,
+            weights,
+            mesh,
+            max_ids_per_partition=2,
+            max_unique_ids_per_partition=1,
+            rows_per_sc=100,
+            num_sc_per_device=2,
+            hbm_word_size_in_4b=8,
+            minibatching_mode=input_preprocessing_megacore.MinibatchingMode.DEVICE,
+            suggested_coo_buffer_size_per_device=128,
+        )
+    )
+
+    np.testing.assert_array_equal(row_pointers[:2], np.array([16, 16]))
+    np.testing.assert_array_equal(embedding_ids[:16], np.arange(16))
+
+  def test_device_minibatching_allows_exact_aggregate_aligned_id_limit(self):
+    mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
+    features = [[0] for _ in range(40)] + [[2] for _ in range(24)]
+    weights = [[1.0] for _ in features]
+
+    row_pointers, _, _, _ = (
+        input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
+            features,
+            weights,
+            mesh,
+            max_ids_per_partition=2,
+            max_unique_ids_per_partition=1,
+            rows_per_sc=100,
+            num_sc_per_device=2,
+            hbm_word_size_in_4b=8,
+            minibatching_mode=input_preprocessing_megacore.MinibatchingMode.DEVICE,
+            suggested_coo_buffer_size_per_device=128,
+        )
+    )
+
+    np.testing.assert_array_equal(row_pointers[:2], np.array([40, 64]))
+
+  def test_device_minibatching_raises_on_aggregate_aligned_id_overflow(self):
+    # 41 on device 0 + 23 on device 1: unaligned 64 <= 64, aligned 48 + 24 = 72.
+    mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
+    features = [[0] for _ in range(41)] + [[2] for _ in range(23)]
+    weights = [[1.0] for _ in features]
+
+    with self.assertRaisesRegex(
+        ValueError,
+        r"Device has too many aligned ids across partitions\. 72 > 64\.",
+    ):
+      input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
+          features,
+          weights,
+          mesh,
+          max_ids_per_partition=2,
+          max_unique_ids_per_partition=1,
+          rows_per_sc=100,
+          num_sc_per_device=2,
+          hbm_word_size_in_4b=8,
+          minibatching_mode=input_preprocessing_megacore.MinibatchingMode.DEVICE,
+          suggested_coo_buffer_size_per_device=128,
+      )
+
+  def test_device_minibatching_raises_on_aggregate_aligned_unique_id_overflow(
+      self,
+  ):
+    # 9 on device 0 + 1 on device 1: unaligned 10 <= 16, aligned 16 + 8 = 24.
+    mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
+    features = [[i * 4 for i in range(9)] + [2]]
+    weights = [[1.0] * 10]
+
+    with self.assertRaisesRegex(
+        ValueError,
+        r"Device has too many aligned unique ids across partitions\. 24 > 16\.",
+    ):
+      input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
+          features,
+          weights,
+          mesh,
+          max_ids_per_partition=2,
+          max_unique_ids_per_partition=1,
+          rows_per_sc=100,
+          num_sc_per_device=2,
+          hbm_word_size_in_4b=8,
+          minibatching_mode=input_preprocessing_megacore.MinibatchingMode.DEVICE,
+          suggested_coo_buffer_size_per_device=128,
+      )
+
+  def test_disabled_minibatching_raises_on_per_device_id_overflow(self):
+    # DISABLED limits: max_device_ids = 4, max_device_unique_ids = 2.
+    mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
+    features = [[0] for _ in range(5)]
+    weights = [[1.0] for _ in features]
+
+    with self.assertRaisesRegex(
+        ValueError, r"Device 0 has too many ids\. 5 > 4\."
+    ):
+      input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
+          features,
+          weights,
+          mesh,
+          max_ids_per_partition=2,
+          max_unique_ids_per_partition=1,
+          rows_per_sc=100,
+          num_sc_per_device=2,
+          hbm_word_size_in_4b=8,
+          minibatching_mode=input_preprocessing_megacore.MinibatchingMode.DISABLED,
+          suggested_coo_buffer_size_per_device=128,
+      )
+
+  def test_disabled_minibatching_raises_on_per_device_unique_id_overflow(self):
+    mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
+    features = [[0, 4, 8]]
+    weights = [[1.0, 1.0, 1.0]]
+
+    with self.assertRaisesRegex(
+        ValueError, r"Device 0 has too many unique ids\. 3 > 2\."
+    ):
+      input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
+          features,
+          weights,
+          mesh,
+          max_ids_per_partition=2,
+          max_unique_ids_per_partition=1,
+          rows_per_sc=100,
+          num_sc_per_device=2,
+          hbm_word_size_in_4b=8,
+          minibatching_mode=input_preprocessing_megacore.MinibatchingMode.DISABLED,
+          suggested_coo_buffer_size_per_device=128,
+      )
 
 
 class InputPreprocessingInt64LargeVocabTest(absltest.TestCase):

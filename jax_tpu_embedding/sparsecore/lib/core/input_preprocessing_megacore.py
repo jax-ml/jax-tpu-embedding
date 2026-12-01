@@ -103,6 +103,76 @@ def _preprocess_batch_to_megacore_buckets(
   }
 
 
+def _validate_device_limits(
+    buckets: BucketMap,
+    max_ids_per_partition: int,
+    max_unique_ids_per_partition: int,
+    global_device_count: int,
+    num_sc_per_device: int,
+    hbm_word_size_in_4b: int,
+    *,
+    minibatching_mode: MinibatchingMode = MinibatchingMode.DISABLED,
+) -> None:
+  """Validates per-device ID and unique-ID limits for Megacore CSR."""
+  per_device_counts = []
+  for device_id in range(global_device_count):
+    device_buckets = [
+        buckets.get(device_id * num_sc_per_device + dest_sc, [])
+        for dest_sc in range(num_sc_per_device)
+    ]
+    device_ids = sum(len(b) for b in device_buckets)
+    device_unique_ids = sum(
+        len({coord[0] for coord, _ in b}) for b in device_buckets
+    )
+    per_device_counts.append((device_id, device_ids, device_unique_ids))
+
+  if minibatching_mode == MinibatchingMode.DEVICE:
+    num_scs = global_device_count * num_sc_per_device
+    max_device_ids = (
+        input_preprocessing._round_up(
+            max_ids_per_partition, hbm_word_size_in_4b
+        )
+        * num_scs
+        * num_sc_per_device
+    )
+    max_device_unique_ids = global_device_count * input_preprocessing._round_up(
+        max_unique_ids_per_partition * num_sc_per_device, hbm_word_size_in_4b
+    )
+    aligned_ids = sum(
+        input_preprocessing._round_up(ids, hbm_word_size_in_4b)
+        for _, ids, _ in per_device_counts
+    )
+    if aligned_ids > max_device_ids:
+      raise ValueError(
+          "Device has too many aligned ids across partitions."
+          f" {aligned_ids} > {max_device_ids}."
+      )
+    aligned_unique_ids = sum(
+        input_preprocessing._round_up(unique_ids, hbm_word_size_in_4b)
+        for _, _, unique_ids in per_device_counts
+    )
+    if aligned_unique_ids > max_device_unique_ids:
+      raise ValueError(
+          "Device has too many aligned unique ids across partitions."
+          f" {aligned_unique_ids} > {max_device_unique_ids}."
+      )
+    return
+
+  max_device_ids = max_ids_per_partition * num_sc_per_device
+  max_device_unique_ids = max_unique_ids_per_partition * num_sc_per_device
+  for device_id, device_ids, device_unique_ids in per_device_counts:
+    if device_ids > max_device_ids:
+      raise ValueError(
+          f"Device {device_id} has too many ids. {device_ids} >"
+          f" {max_device_ids}."
+      )
+    if device_unique_ids > max_device_unique_ids:
+      raise ValueError(
+          f"Device {device_id} has too many unique ids. {device_unique_ids} >"
+          f" {max_device_unique_ids}."
+      )
+
+
 def _megacore_coo_buffer_size(
     max_ids_per_partition: int,
     global_device_count: int,
@@ -230,6 +300,11 @@ def preprocess_sparse_dense_matmul_input(
     raise ValueError(
         f"max_ids_per_partition must be positive, got {max_ids_per_partition}."
     )
+  if max_unique_ids_per_partition <= 0:
+    raise ValueError(
+        "max_unique_ids_per_partition must be positive, got"
+        f" {max_unique_ids_per_partition}."
+    )
   features_ndim = input_preprocessing._resolve_feature_input_ndim(features)
   if features_ndim not in (1, 2):
     raise ValueError(f"features must be 1D or 2D, got {features_ndim}D.")
@@ -259,16 +334,17 @@ def preprocess_sparse_dense_matmul_input(
     )
   num_scs = num_sc_per_device * global_device_count
 
-  if minibatching_mode == MinibatchingMode.DISABLED:
-    partitions = input_preprocessing._preprocess_batch_to_partitions(
-        features, features_weights, num_scs, num_sc_per_device
-    )
-    input_preprocessing._validate_partition_map(
-        partitions, max_ids_per_partition, max_unique_ids_per_partition
-    )
-
   buckets = _preprocess_batch_to_megacore_buckets(
       features, features_weights, num_scs, num_sc_per_device, rows_per_sc
+  )
+  _validate_device_limits(
+      buckets=buckets,
+      max_ids_per_partition=max_ids_per_partition,
+      max_unique_ids_per_partition=max_unique_ids_per_partition,
+      global_device_count=global_device_count,
+      num_sc_per_device=num_sc_per_device,
+      hbm_word_size_in_4b=hbm_word_size_in_4b,
+      minibatching_mode=minibatching_mode,
   )
   coo_buffer_size = _megacore_coo_buffer_size(
       max_ids_per_partition=max_ids_per_partition,

@@ -34,6 +34,7 @@
 #include "jax_tpu_embedding/sparsecore/lib/core/input_preprocessing_util.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/partitioned_coo_tensors.h"
 #include "xla/tsl/concurrency/async_value_ref.h"  // from @xla
+#include "xla/util.h"  // from @xla
 #include "tsl/profiler/lib/traceme.h"
 
 namespace jax_sc_embedding {
@@ -348,8 +349,8 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
     internal::CsrArraysRefPerDevice csr_arrays) {
   DCHECK_GT(batch_size_per_sc, 0);
   DCHECK(options.num_sc_per_device == 1 || megacore_csr.rows_per_sc > 0);
-  DCHECK_GT(megacore_csr.max_ids_per_device, 0);
-  DCHECK_GT(megacore_csr.max_unique_ids_per_device, 0);
+  CHECK_GT(megacore_csr.max_ids_per_device, 0);
+  CHECK_GT(megacore_csr.max_unique_ids_per_device, 0);
   DCHECK_EQ(grouped_coo_tensors.GetNumMinibatches(), 1);
 
   const int num_scs = options.GetNumScs();
@@ -372,19 +373,24 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
     FindGlobalScOffsets<CooT>(coo_tensors, sc_mask, offsets);
   }
 
-  const int max_ids_per_device = options.allow_id_dropping
-                                     ? megacore_csr.max_ids_per_device
-                                     : std::numeric_limits<int>::max();
-  const int max_unique_ids_per_device =
+  const bool is_device_minibatching =
+      options.GetMinibatchingMode() == MinibatchingMode::kDevice;
+  const int32_t max_ids_per_device = options.allow_id_dropping
+                                         ? megacore_csr.max_ids_per_device
+                                         : std::numeric_limits<int32_t>::max();
+  const int32_t max_unique_ids_per_device =
       options.allow_id_dropping ? megacore_csr.max_unique_ids_per_device
-                                : std::numeric_limits<int>::max();
-  // In device minibatching without ID dropping, unique IDs are neither capped
-  // nor fatal, so skip the extra k-way merge count.
-  const bool check_unique_ids =
-      options.allow_id_dropping ||
-      options.GetMinibatchingMode() != MinibatchingMode::kDevice;
+                                : std::numeric_limits<int32_t>::max();
   int observed_max_ids_per_device = 0;
   int observed_max_unique_ids_per_device = 0;
+  int64_t aligned_total_ids = 0;
+  int64_t aligned_total_unique_ids = 0;
+  const bool skip_device_unique_check =
+      is_device_minibatching &&
+      int64_t{total_coo_size} +
+              int64_t{std::min(total_coo_size, options.global_device_count)} *
+                  (options.hbm_word_size_in_4b - 1) <=
+          megacore_csr.max_unique_ids_per_device;
   int coo_index = 0;
   int processed = 0;
   int g = 0;
@@ -405,35 +411,63 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
       device_ids += partition_count;
     }
 
-    // TODO: Skip per-device capping in MinibatchingMode::kDevice once device
-    // minibatching is supported for Megacore CSR.
+    // In device minibatching mode, `megacore_csr` limits bound the local
+    // device's HBM-word-aligned IDs and unique IDs across destination devices;
+    // in disabled mode, they bound each destination device independently.
+    int64_t id_budget = std::max<int64_t>(0, max_ids_per_device);
+    if (is_device_minibatching && options.allow_id_dropping) {
+      const int64_t remaining_ids =
+          std::max<int64_t>(0, int64_t{max_ids_per_device} - coo_index);
+      id_budget =
+          xla::RoundDownTo<int64_t>(remaining_ids, options.hbm_word_size_in_4b);
+    }
     const int row_end_limit = static_cast<int>(
-        std::min<int64_t>(coo_end, int64_t{coo_index} + max_ids_per_device));
+        std::min<int64_t>(coo_end, int64_t{coo_index} + id_budget));
+    int row_unique_limit = max_unique_ids_per_device;
+    if (is_device_minibatching && options.allow_id_dropping) {
+      const int64_t remaining_unique = std::max<int64_t>(
+          0, int64_t{max_unique_ids_per_device} - aligned_total_unique_ids);
+      row_unique_limit = static_cast<int>(xla::RoundDownTo<int64_t>(
+          remaining_unique, options.hbm_word_size_in_4b));
+    }
     int device_unique_ids = 0;
+    const bool skip_unique_check =
+        is_device_minibatching
+            ? skip_device_unique_check
+            : device_ids <= megacore_csr.max_unique_ids_per_device;
     for (int dest_sc = 0; dest_sc < num_sc_per_device; ++dest_sc, ++g) {
       plan->partition_coo_begin[g] = coo_index;
       const int max_elements = row_end_limit - coo_index;
       int written = 0;
       if (partition_counts[dest_sc] > 0) {
-        if (!check_unique_ids ||
-            device_ids <= megacore_csr.max_unique_ids_per_device) {
+        if (skip_unique_check) {
           written = std::min(partition_counts[dest_sc], max_elements);
-        } else if (max_elements > 0 || !options.allow_id_dropping) {
+        } else if ((max_elements > 0 && device_unique_ids < row_unique_limit) ||
+                   !options.allow_id_dropping) {
           const int count_limit = options.allow_id_dropping
                                       ? max_elements
                                       : partition_counts[dest_sc];
-          written = std::min(
-              max_elements,
-              CountMegacorePartitionElements<CooT>(
-                  grouped_coo_tensors, *plan, g, num_scs, num_sc_per_device,
-                  count_limit, max_unique_ids_per_device, device_unique_ids));
+          written =
+              std::min(max_elements, CountMegacorePartitionElements<CooT>(
+                                         grouped_coo_tensors, *plan, g, num_scs,
+                                         num_sc_per_device, count_limit,
+                                         row_unique_limit, device_unique_ids));
         }
       }
       coo_index += written;
       processed += written;
       plan->partition_coo_end[g] = coo_index;
     }
-    if (!options.allow_id_dropping) {
+    if (is_device_minibatching) {
+      if (!options.allow_id_dropping) {
+        aligned_total_ids +=
+            xla::RoundUpTo<int64_t>(device_ids, options.hbm_word_size_in_4b);
+      }
+      if (!skip_device_unique_check) {
+        aligned_total_unique_ids += xla::RoundUpTo<int64_t>(
+            device_unique_ids, options.hbm_word_size_in_4b);
+      }
+    } else if (!options.allow_id_dropping) {
       observed_max_ids_per_device =
           std::max(observed_max_ids_per_device, device_ids);
       observed_max_unique_ids_per_device =
@@ -444,17 +478,21 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
                            csr_arrays);
   }
   if (!options.allow_id_dropping) {
-    if (options.GetMinibatchingMode() == MinibatchingMode::kDevice) {
-      internal::LogIfDeviceMinibatchingRequired</*kPerDevice=*/true>(
-          observed_max_ids_per_device, /*observed_max_unique_ids=*/0,
+    if (is_device_minibatching) {
+      internal::ValidateMaxIdsOrDie(
+          static_cast<int32_t>(std::min<int64_t>(
+              aligned_total_ids, std::numeric_limits<int32_t>::max())),
+          static_cast<int32_t>(std::min<int64_t>(
+              aligned_total_unique_ids, std::numeric_limits<int32_t>::max())),
           megacore_csr.max_ids_per_device,
-          megacore_csr.max_unique_ids_per_device, stacked_table_name);
+          megacore_csr.max_unique_ids_per_device, stacked_table_name,
+          /*allow_id_dropping=*/false, /*per_device=*/true, /*aligned=*/true);
     } else {
-      internal::ValidateMaxIdsOrDie</*kPerDevice=*/true>(
+      internal::ValidateMaxIdsOrDie(
           observed_max_ids_per_device, observed_max_unique_ids_per_device,
           megacore_csr.max_ids_per_device,
           megacore_csr.max_unique_ids_per_device, stacked_table_name,
-          /*allow_id_dropping=*/false);
+          /*allow_id_dropping=*/false, /*per_device=*/true, /*aligned=*/false);
     }
   }
   for (int row_index = options.global_device_count;
@@ -474,11 +512,15 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
   csr_arrays.gains.segment(coo_index, tail_size).setZero();
   int dropped_id_count = 0;
   if (processed < total_coo_size) {
+    const absl::string_view limit_kind =
+        is_device_minibatching ? "aligned" : "max";
     LOG_EVERY_N(WARNING, 100)
-        << "The static buffer is too small or device ID limits were exceeded "
-           "for the current batch. IDs will be dropped! Megacore COO buffer "
-           "size: "
-        << coo_end << ", total number of input COOs: " << total_coo_size
+        << "Dropping IDs for table: " << stacked_table_name
+        << ". Megacore COO buffer size: " << coo_end << ", " << limit_kind
+        << " ids per device: " << megacore_csr.max_ids_per_device << ", "
+        << limit_kind
+        << " unique ids per device: " << megacore_csr.max_unique_ids_per_device
+        << ", total number of input COOs: " << total_coo_size
         << ", while currently processed only: " << processed;
     dropped_id_count = total_coo_size - processed;
   }
