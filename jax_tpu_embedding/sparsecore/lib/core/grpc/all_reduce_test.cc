@@ -571,6 +571,19 @@ TEST(MinibatchingNodeTest, ExplicitBindAddress) {
   EXPECT_THAT(r1, IsOkAndHolds(true));
 }
 
+TEST(MinibatchingNodeTest, SingleTaskSkipsServerStartup) {
+  MinibatchingNode node(/*task_id=*/0, /*num_tasks=*/1,
+                        /*peer_addresses=*/{}, /*minibatching_port=*/-1,
+                        /*threads_per_task=*/1, tsl::Env::Default());
+
+  EXPECT_THAT(node.GetAllReduceInterface()->BlockingAllReduce(/*sync_key=*/1,
+                                                              /*value=*/true),
+              IsOkAndHolds(true));
+  EXPECT_THAT(node.GetAllReduceInterface()->BlockingAllReduce(
+                  /*sync_key=*/2, /*value=*/static_cast<uint64_t>(0x1234)),
+              IsOkAndHolds(static_cast<uint64_t>(0x1234)));
+}
+
 TEST_F(AllReduceRaceTest, LateRpcIsIgnored) {
   int sync_key = 1000;
   std::vector<absl::StatusOr<bool>> results(num_tasks_);

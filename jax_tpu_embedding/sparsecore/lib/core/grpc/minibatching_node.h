@@ -52,15 +52,18 @@ class MinibatchingNode {
         all_reduce_interface_(std::make_unique<GrpcAllReduceInterface>(
             std::move(peer_addresses), task_id, num_tasks,
             all_reduce_service_.get(), threads_per_task)) {
-    const std::string server_address =
-        absl::StrCat(ResolveBindAddress(bind_address), ":", minibatching_port);
-    all_reduce_server_ =
-        ::grpc::ServerBuilder()
-            .AddListeningPort(server_address, GetDefaultServerCredentials())
-            .RegisterService(all_reduce_service_.get())
-            .BuildAndStart();
-    CHECK(all_reduce_server_ != nullptr)
-        << "Failed to start MinibatchingNode gRPC server on " << server_address;
+    if (num_tasks > 1) {
+      const std::string server_address = absl::StrCat(
+          ResolveBindAddress(bind_address), ":", minibatching_port);
+      all_reduce_server_ =
+          ::grpc::ServerBuilder()
+              .AddListeningPort(server_address, GetDefaultServerCredentials())
+              .RegisterService(all_reduce_service_.get())
+              .BuildAndStart();
+      CHECK(all_reduce_server_ != nullptr)
+          << "Failed to start MinibatchingNode gRPC server on "
+          << server_address;
+    }
   }
 
   AllReduceInterface* GetAllReduceInterface() ABSL_ATTRIBUTE_LIFETIME_BOUND {
