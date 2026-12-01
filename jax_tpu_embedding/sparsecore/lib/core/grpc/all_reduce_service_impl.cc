@@ -20,6 +20,7 @@
 
 #include "absl/log/check.h"  // from @com_google_absl
 #include "absl/log/log.h"  // from @com_google_absl
+#include "absl/status/status.h"  // from @com_google_absl
 #include "absl/strings/str_cat.h"  // from @com_google_absl
 #include "absl/strings/str_join.h"  // from @com_google_absl
 #include "absl/strings/string_view.h"  // from @com_google_absl
@@ -42,17 +43,22 @@ namespace {
 
 constexpr absl::Duration kWatchdogTimeout = absl::Minutes(5);
 
-void ReduceData(const AllReduceData& value, AllReduceData& accumulator) {
-  DCHECK_EQ(accumulator.value_case(), value.value_case())
-      << "Data type mismatch during reduction.";
+absl::Status ReduceData(const AllReduceData& value,
+                        AllReduceData& accumulator) {
+  if (accumulator.value_case() != value.value_case()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Data type mismatch during reduction: expected ",
+                     accumulator.value_case(), ", got ", value.value_case()));
+  }
   if (accumulator.has_bool_val()) {
     accumulator.set_bool_val(value.bool_val() || accumulator.bool_val());
   } else if (accumulator.has_uint64_val()) {
     accumulator.set_uint64_val(value.uint64_val() | accumulator.uint64_val());
   } else {
-    LOG(FATAL) << "Unsupported data type for reduction: "
-               << accumulator.value_case();
+    return absl::InvalidArgumentError(absl::StrCat(
+        "Unsupported data type for reduction: ", accumulator.value_case()));
   }
+  return absl::OkStatus();
 }
 
 }  // namespace
@@ -206,7 +212,15 @@ void AllReduceServiceImpl::InitializeState(AllReduceState& state,
         return reactor;
       }
       // State already exists.
-      ReduceData(*request, state.local_data);
+      if (absl::Status status = ReduceData(*request, state.local_data);
+          !status.ok()) {
+        LOG(WARNING) << "Task " << task_id_
+                     << " rejecting RPC for sync_key: " << request->sync_key()
+                     << " from task: " << request->src_rank() << ": " << status;
+        reactor->Finish(::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                                       std::string(status.message())));
+        return reactor;
+      }
     }
 
     VLOG(2) << "Task " << task_id_
@@ -241,7 +255,7 @@ bool AllReduceServiceImpl::InitializeOrUpdateState(int sync_key,
       InitializeState(state, data);
     } else {
       // Update the state.
-      ReduceData(data, state.local_data);
+      CHECK_OK(ReduceData(data, state.local_data));
     }
     ++state.local_received_count;
     CHECK_LE(state.local_received_count, threads_per_task_)

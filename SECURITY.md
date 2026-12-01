@@ -49,6 +49,32 @@ arbitrary code execution. Consequently, the security risk is limited to
 eavesdropping on synchronization traffic and potential denial of service (such
 as training deadlocks) if a malicious actor sends fake synchronization requests.
 
+To secure `MinibatchingNode` traffic in open-source deployments, you can enable
+mutual TLS (mTLS) using the same environment variables as JAX distributed
+coordination:
+
+*   `JAX_MTLS_CERT_FILE`: Path to the PEM-encoded certificate chain for this
+    host.
+*   `JAX_MTLS_KEY_FILE`: Path to the PEM-encoded private key matching
+    `JAX_MTLS_CERT_FILE`.
+*   `JAX_MTLS_CA_FILE`: Path to the PEM-encoded root CA bundle used to verify
+    peer certificates.
+*   `JAX_MTLS_PEER_URI_PREFIX` (optional): Required URI SAN prefix (must end
+    with `/`, for example `spiffe://example.org/`) checked against peer
+    certificates on both client and server connections.
+*   `JAX_DISTRIBUTED_VERIFY_SECURE_CREDENTIALS` (optional): Set to `true` or `1`
+    to abort startup instead of falling back to insecure credentials when mTLS
+    is not configured.
+
+Setting only a subset of `JAX_MTLS_CERT_FILE`, `JAX_MTLS_KEY_FILE`, and
+`JAX_MTLS_CA_FILE` (or setting `JAX_MTLS_PEER_URI_PREFIX` without all three)
+fails fast rather than silently falling back to insecure credentials.
+
+By default, `MinibatchingNode` binds to `[::]:<port>` across all available
+network interfaces. To restrict the server to a specific interface (such as a
+private cluster network IP or `127.0.0.1`), set the
+`JAX_SC_MINIBATCHING_BIND_ADDRESS` environment variable.
+
 ## Untrusted inputs during training and prediction
 
 JAX SC provides APIs to preprocess input data into the format required by the

@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -181,40 +182,6 @@ class AllReduceDeathTest : public AllReduceTest {
     AllReduceTest::SetUp();
   }
 };
-
-TEST_F(AllReduceDeathTest, BlockingAllReduceDataTypeMismatch) {
-  // Arrange
-  int sync_key = 789;
-  auto run = [&]() {
-    absl::BlockingCounter barrier(num_tasks_);
-
-    // Act
-    // Peer 0 will send a bool value.
-    thread_pool_->Schedule([&]() {
-      auto result =
-          nodes_[0]->GetAllReduceInterface()->BlockingAllReduce(sync_key, true);
-      barrier.DecrementCount();
-    });
-
-    // Other peers will send uint64_t values.
-    for (int i = 1; i < num_tasks_; ++i) {
-      thread_pool_->Schedule([&, i]() {
-        auto result = nodes_[i]->GetAllReduceInterface()->BlockingAllReduce(
-            sync_key, static_cast<uint64_t>(i * 10));
-        barrier.DecrementCount();
-      });
-    }
-
-    barrier.Wait();
-  };
-
-  // Assert
-#ifdef NDEBUG
-  run();
-#else
-  EXPECT_DEATH(run(), "Data type mismatch");
-#endif
-}
 class AllReduceFuzzTest
     : public fuzztest::PerFuzzTestFixtureAdapter<AllReduceTest> {
  public:
@@ -518,6 +485,90 @@ TEST_F(AllReduceRaceTest, ContributeDataRejectsUnsetValue) {
   ::grpc::Status status = stub->ContributeData(&context, request, &response);
   EXPECT_EQ(status.error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
   EXPECT_THAT(status.error_message(), HasSubstr("Value not set"));
+}
+
+TEST_F(AllReduceRaceTest, ContributeDataRejectsMismatchedValueCase) {
+  int sync_key = 1002;
+  AllReduceInterface* interface = nodes_[0]->GetAllReduceInterface();
+
+  // Initialize state on node 0 with bool_val.
+  tsl::AsyncValueRef<bool> result_av =
+      interface->AsyncAllReduce(sync_key, /*value=*/false);
+  EXPECT_FALSE(result_av.IsAvailable());
+
+  std::string target = absl::StrCat("localhost:", ports_[0]);
+  std::shared_ptr<::grpc::Channel> channel =
+      ::grpc::CreateChannel(target, GetDefaultChannelCredentials());
+  std::unique_ptr<AllReduceGrpcService::Stub> stub =
+      AllReduceGrpcService::NewStub(channel);
+
+  // Send a mismatched uint64_val from task 1; expect INVALID_ARGUMENT without
+  // corrupting state or marking task 1 as received.
+  {
+    ::grpc::ClientContext context;
+    AllReduceData request;
+    request.set_sync_key(sync_key);
+    request.set_src_rank(1);
+    request.set_uint64_val(42);
+    AllReduceResponse response;
+    ::grpc::Status status = stub->ContributeData(&context, request, &response);
+    EXPECT_EQ(status.error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
+    EXPECT_THAT(status.error_message(), HasSubstr("Data type mismatch"));
+  }
+
+  EXPECT_FALSE(result_av.IsAvailable());
+
+  // Subsequent valid bool_val contributions from tasks 1 and 2 still succeed.
+  for (int rank : {1, 2}) {
+    ::grpc::ClientContext context;
+    AllReduceData request;
+    request.set_sync_key(sync_key);
+    request.set_src_rank(rank);
+    request.set_bool_val(rank == 2);
+    AllReduceResponse response;
+    ::grpc::Status status = stub->ContributeData(&context, request, &response);
+    ASSERT_TRUE(status.ok()) << status.error_message();
+  }
+
+  tsl::BlockUntilReady(result_av);
+  ASSERT_TRUE(result_av.IsAvailable());
+  EXPECT_TRUE(result_av.get());
+}
+
+TEST(MinibatchingNodeTest, ExplicitBindAddress) {
+  const int port0 = tsl::testing::PickUnusedPortOrDie();
+  const int port1 = tsl::testing::PickUnusedPortOrDie();
+  const std::string addr0 = absl::StrCat("127.0.0.1:", port0);
+  const std::string addr1 = absl::StrCat("127.0.0.1:", port1);
+
+  MinibatchingNode node0(/*task_id=*/0, /*num_tasks=*/2,
+                         /*peer_addresses=*/{addr1}, port0,
+                         /*threads_per_task=*/1, tsl::Env::Default(),
+                         /*bind_address=*/"127.0.0.1");
+  MinibatchingNode node1(/*task_id=*/1, /*num_tasks=*/2,
+                         /*peer_addresses=*/{addr0}, port1,
+                         /*threads_per_task=*/1, tsl::Env::Default(),
+                         /*bind_address=*/"127.0.0.1");
+
+  tsl::thread::ThreadPool pool(tsl::Env::Default(), "BindAddressTest", 2);
+  absl::BlockingCounter barrier(2);
+  absl::StatusOr<bool> r0;
+  absl::StatusOr<bool> r1;
+
+  pool.Schedule([&]() {
+    r0 = node0.GetAllReduceInterface()->BlockingAllReduce(/*sync_key=*/1,
+                                                          /*value=*/false);
+    barrier.DecrementCount();
+  });
+  pool.Schedule([&]() {
+    r1 = node1.GetAllReduceInterface()->BlockingAllReduce(/*sync_key=*/1,
+                                                          /*value=*/true);
+    barrier.DecrementCount();
+  });
+
+  barrier.Wait();
+  EXPECT_THAT(r0, IsOkAndHolds(true));
+  EXPECT_THAT(r1, IsOkAndHolds(true));
 }
 
 TEST_F(AllReduceRaceTest, LateRpcIsIgnored) {

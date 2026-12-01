@@ -14,14 +14,18 @@
 #ifndef JAX_TPU_EMBEDDING_SPARSECORE_LIB_CORE_GRPC_MINIBATCHING_NODE_H_
 #define JAX_TPU_EMBEDDING_SPARSECORE_LIB_CORE_GRPC_MINIBATCHING_NODE_H_
 
+#include <cstdlib>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/base/attributes.h"  // from @com_google_absl
+#include "absl/log/check.h"  // from @com_google_absl
 #include "absl/strings/str_cat.h"  // from @com_google_absl
+#include "absl/strings/string_view.h"  // from @com_google_absl
+#include "include/grpcpp/server.h"  // from @com_github_grpc_grpc
 #include "include/grpcpp/server_builder.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/server_context.h"  // from @com_github_grpc_grpc
 #include "jax_tpu_embedding/sparsecore/lib/core/all_reduce_interface.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce_interface.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce_service_impl.h"
@@ -41,18 +45,23 @@ class MinibatchingNode {
   MinibatchingNode(int task_id, int num_tasks,
                    std::vector<std::string> peer_addresses,
                    int minibatching_port, int threads_per_task = 1,
-                   tsl::Env* env = tsl::Env::Default())
+                   tsl::Env* env = tsl::Env::Default(),
+                   absl::string_view bind_address = "")
       : all_reduce_service_(std::make_shared<AllReduceServiceImpl>(
             task_id, num_tasks, threads_per_task, env)),
         all_reduce_interface_(std::make_unique<GrpcAllReduceInterface>(
-            peer_addresses, task_id, num_tasks, all_reduce_service_.get(),
-            threads_per_task)),
-        all_reduce_server_(
-            ::grpc::ServerBuilder()
-                .AddListeningPort(absl::StrCat("[::]:", minibatching_port),
-                                  GetDefaultServerCredentials())
-                .RegisterService(all_reduce_service_.get())
-                .BuildAndStart()) {}
+            std::move(peer_addresses), task_id, num_tasks,
+            all_reduce_service_.get(), threads_per_task)) {
+    const std::string server_address =
+        absl::StrCat(ResolveBindAddress(bind_address), ":", minibatching_port);
+    all_reduce_server_ =
+        ::grpc::ServerBuilder()
+            .AddListeningPort(server_address, GetDefaultServerCredentials())
+            .RegisterService(all_reduce_service_.get())
+            .BuildAndStart();
+    CHECK(all_reduce_server_ != nullptr)
+        << "Failed to start MinibatchingNode gRPC server on " << server_address;
+  }
 
   AllReduceInterface* GetAllReduceInterface() ABSL_ATTRIBUTE_LIFETIME_BOUND {
     return all_reduce_interface_.get();
@@ -64,6 +73,18 @@ class MinibatchingNode {
   }
 
  private:
+  static std::string ResolveBindAddress(absl::string_view bind_address) {
+    if (!bind_address.empty()) {
+      return std::string(bind_address);
+    }
+    const char* env_bind_address =
+        std::getenv("JAX_SC_MINIBATCHING_BIND_ADDRESS");
+    if (env_bind_address != nullptr && env_bind_address[0] != '\0') {
+      return std::string(env_bind_address);
+    }
+    return "[::]";
+  }
+
   std::shared_ptr<AllReduceServiceImpl> all_reduce_service_;
   std::unique_ptr<rpc::GrpcAllReduceInterface> all_reduce_interface_;
   std::unique_ptr<::grpc::Server> all_reduce_server_;
