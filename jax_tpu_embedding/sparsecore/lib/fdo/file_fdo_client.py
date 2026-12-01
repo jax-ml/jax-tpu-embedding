@@ -217,9 +217,14 @@ class BaseFileFDOClient(fdo_client.FDOClient):
             f' {[field.metadata["suffix"] for field in _PARAM_FIELDS]}'
         )
     self._params = result
-    # Typeshed stubs reject dictionary unpacking of dict[str, np.ndarray] into
-    # kwargs expecting dict[str, int].
-    return embedding.SparseDenseMatmulInputStats(**result)  # pyrefly: ignore[bad-argument-type]
+    return embedding.SparseDenseMatmulInputStats(
+        max_ids_per_partition=result['max_ids_per_partition'],
+        max_unique_ids_per_partition=result['max_unique_ids_per_partition'],
+        required_buffer_size_per_sc=result['required_buffer_size_per_sc'],
+        id_drop_counters={
+            k: int(np.max(v)) for k, v in result['id_drop_counters'].items()
+        },
+    )
 
 
 class NPZFileFDOClient(BaseFileFDOClient):

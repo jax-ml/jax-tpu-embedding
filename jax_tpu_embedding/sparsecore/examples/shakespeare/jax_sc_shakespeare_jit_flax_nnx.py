@@ -72,7 +72,7 @@ _FDO_DIR = flags.DEFINE_string(
 )
 
 
-def expand_directory_path(input_dir: str) -> str | None:
+def expand_directory_path(input_dir: str) -> str:
   """Expands the input directory if it refers to a test output directory.
 
 
@@ -93,9 +93,6 @@ def expand_directory_path(input_dir: str) -> str | None:
   """
   testdir_key = 'TEST_UNDECLARED_OUTPUTS_DIR'
   testdir_env_var = os.environ.get('TEST_UNDECLARED_OUTPUTS_DIR')
-
-  if input_dir is None:
-    return None
 
   # Leave absolute paths and URI schemes (like gs://) alone.
   if input_dir.startswith('/') or '://' in input_dir:
@@ -128,7 +125,7 @@ def create_fdo_client() -> csv_file_fdo_client.CSVFileFDOClient | None:
 
   fdo_path = expand_directory_path(_FDO_DIR.value)
   logging.info('FDO storage path: %s', fdo_path)
-  return csv_file_fdo_client.CSVFileFDOClient(fdo_path, retain_history=False)  # pyrefly: ignore[bad-argument-type]
+  return csv_file_fdo_client.CSVFileFDOClient(fdo_path, retain_history=False)
 
 
 def create_checkpoint_manager() -> ocp.CheckpointManager | None:
@@ -143,7 +140,7 @@ def create_checkpoint_manager() -> ocp.CheckpointManager | None:
   cp_path = expand_directory_path(_CHECKPOINT_DIR.value)
   logging.info('Checkpoint path: %s', cp_path)
   return checkpoint_utils.create_checkpoint_manager(
-      cp_path=cp_path,  # pyrefly: ignore[bad-argument-type]
+      cp_path=cp_path,
       cp_options=cp_options,
   )
 

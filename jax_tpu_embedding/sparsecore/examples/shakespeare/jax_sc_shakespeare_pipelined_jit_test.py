@@ -329,7 +329,7 @@ class EmbeddingPipelineTest(absltest.TestCase):
       train_state: TrainState,
       sc_fwd_aux: ep_utils.DefaultScFwdAux,
   ) -> tuple[
-      ep_utils.DefaultEmbeddingActivations,
+      ep_utils.DefaultEmbeddingGradients,
       ShakespeareModelOutput,
       TrainState,
       ep_utils.DefaultTcAux,
@@ -430,7 +430,7 @@ class EmbeddingPipelineTest(absltest.TestCase):
         embedding_variables=embedding_variables,
         pipeline_state=pipeline_state,
         sc_fwd_function=self.sc_fwd_function,
-        tc_function=self._tc_forward_backward_pass,  # pyrefly: ignore[bad-argument-type]
+        tc_function=self._tc_forward_backward_pass,
         sc_bwd_function=self.sc_bwd_function,
         fake_tc_step=fake_tc_step,
     )
@@ -490,7 +490,7 @@ class EmbeddingPipelineTest(absltest.TestCase):
               tc_train_state=self.train_state,
               embedding_variables=self.emb_variables,
               sc_fwd_function=self.sc_fwd_function,
-              tc_function=self._tc_forward_backward_pass,  # pyrefly: ignore[bad-argument-type]
+              tc_function=self._tc_forward_backward_pass,
           )
           pipeline_state = jax.device_put(
               pipeline_state, self.pipeline_state_sharding

@@ -157,7 +157,7 @@ def create_train_state(
 
 def _try_restore_latest_checkpoint(
     chkpt_mgr: ocp.CheckpointManager, init_train_state: TrainState
-) -> tuple[int | None, Mapping[str, Any] | None]:
+) -> tuple[int, Mapping[str, Any]] | None:
   """Try restoring the latest checkpoint from the checkpoint directory."""
   info(
       'Try restoring latest checkpoint from %s',
@@ -166,7 +166,7 @@ def _try_restore_latest_checkpoint(
   latest_step = chkpt_mgr.latest_step()
   if latest_step is None:
     info('No previous steps found in checkpoint.')
-    return None, None
+    return None
 
   info('Found latest_step = %s', latest_step)
   # load and resume from the latest step
@@ -239,14 +239,15 @@ def run_model():
     )
 
     if _CHECKPOINT_RESUME.value:
-      latest_step, restored = _try_restore_latest_checkpoint(
+      restored_checkpoint = _try_restore_latest_checkpoint(
           chkpt_mgr, train_state
       )
-      if latest_step is not None:
+      if restored_checkpoint is not None:
+        latest_step, restored = restored_checkpoint
         # restore successfully, use the restored train_state and embedding
-        train_state = restored['train_state']  # pyrefly: ignore[unsupported-operation]
+        train_state = restored['train_state']
         emb_variables = {}
-        for k, v in restored['emb_variables'].items():  # pyrefly: ignore[unsupported-operation]
+        for k, v in restored['emb_variables'].items():
           emb_variables[k] = embedding.EmbeddingVariables(
               table=v['table'],
               slot=v['slot'],
