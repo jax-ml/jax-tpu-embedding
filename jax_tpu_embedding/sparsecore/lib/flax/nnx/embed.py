@@ -135,6 +135,7 @@ class SparseCoreEmbed(nnx.Module):
       *,
       enable_minibatching: bool = False,
       table_sharding_strategy: str = 'MOD',
+      num_sc_per_device: int | None = None,
   ):
     """Creates a SparseCore embedding layer.
 
@@ -146,14 +147,18 @@ class SparseCoreEmbed(nnx.Module):
       rngs: The random number generators for the embedding layer.
       enable_minibatching: Whether to enable minibatching.
       table_sharding_strategy: Sharding strategy for embedding tables.
+      num_sc_per_device: Optional override for the number of SparseCores per
+        device. If None, inferred from the first device in `mesh`.
     """
     self.feature_specs = feature_specs
     self.sharding_axis = sharding_axis
     self.mesh = mesh
     self.table_sharding_strategy = table_sharding_strategy
     self.enable_minibatching = enable_minibatching
-    self.num_sc_per_device = utils.num_sparsecores_per_device(
-        self.mesh.devices.item(0)
+    self.num_sc_per_device = (
+        num_sc_per_device
+        if num_sc_per_device is not None
+        else utils.num_sparsecores_per_device(self.mesh.devices.item(0))
     )
 
     self.embedding_table_partition = jax.sharding.PartitionSpec(

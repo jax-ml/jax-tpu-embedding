@@ -43,6 +43,7 @@ class Model(nnx.Module):
       mesh: jax.sharding.Mesh,
       feature_name: str,
       sharding_axis: str,
+      num_sc_per_device: int | None = None,
   ):
     assert len(feature_specs) == 1, 'Shakespeare model expects one feature.'
     assert feature_name in feature_specs, (
@@ -65,6 +66,7 @@ class Model(nnx.Module):
         sharding_axis=self.sharding_axis,
         rngs=rngs,
         enable_minibatching=enable_minibatching,
+        num_sc_per_device=num_sc_per_device,
     )
     e = self.embedding_size
     v = self.vocab_size

@@ -153,7 +153,7 @@ tpu_py_strict_test(
         # "--vmodule=jax_sc_shakespeare_jit_flax_nnx=1",
         "--cross_topology_checkpoint_restore=jax_tpu_embedding/sparsecore/examples/shakespeare/testdata/checkpoint-2x2x2.tgz",
     ],
-    data = ["testdata/checkpoint-2x2x2.tgz"],
+    data = [":checkpoint_2x2x2"],
     main = "jax_sc_shakespeare_jit_flax_nnx.py",
     deps = [
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:config",
@@ -175,14 +175,51 @@ tpu_py_strict_test(
     ],
 )
 
+py_binary(
+    name = "generate_checkpoint",
+    srcs = ["generate_checkpoint.py"],
+    type_checking = True,
+    deps = [
+        "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:config",
+        "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:flax_nnx_model",
+        "//jax_tpu_embedding/sparsecore/lib/flax/nnx:checkpoint_utils",
+        "//jax_tpu_embedding/sparsecore/lib/flax/nnx:embed",
+        "//jax_tpu_embedding/sparsecore/utils",
+        pypi_requirement("absl:app"),
+        pypi_requirement("absl/flags"),
+        pypi_requirement("absl/logging"),
+        pypi_requirement("flax/nnx:v1"),
+        pypi_requirement("jax"),
+        pypi_requirement("numpy"),
+        pypi_requirement("optax"),
+        pypi_requirement("orbax/checkpoint"),
+    ],
+)
+
+genrule(
+    name = "checkpoint_2x2x2",
+    outs = ["testdata/checkpoint-2x2x2.tgz"],
+    cmd = """
+        workdir=$$(mktemp -d)
+        $(execpath :generate_checkpoint) \\
+            --output_checkpoint="$$workdir/checkpoint-2x2x2" \\
+            --num_devices=8 \\
+            --device_kind=TPU_v5 \\
+            --step=1000
+        tar -czf "$@" -C "$$workdir/checkpoint-2x2x2" 1000
+    """,
+    tools = [":generate_checkpoint"],
+    visibility = ["//jax_tpu_embedding/sparsecore/lib/flax/nnx:__pkg__"],
+)
+
 genrule(
     name = "converted_checkpoint_2x2x1",
-    srcs = ["testdata/checkpoint-2x2x2.tgz"],
+    srcs = [":checkpoint_2x2x2"],
     outs = ["testdata/converted-2x2x1.tgz"],
     cmd = """
         workdir=$$(mktemp -d)
         $(execpath //jax_tpu_embedding/sparsecore/lib/flax/nnx:offline_converter) \\
-            --input_checkpoint=$(execpath testdata/checkpoint-2x2x2.tgz) \\
+            --input_checkpoint=$(execpath :checkpoint_2x2x2) \\
             --output_checkpoint="$$workdir/converted-2x2x1" \\
             --target_num_devices=4 \\
             --target_device_kind=TPU_v5
@@ -225,12 +262,6 @@ tpu_py_strict_test(
         pypi_requirement("optax"),
         pypi_requirement("orbax/checkpoint"),
     ],
-)
-
-filegroup(
-    name = "checkpoint_2x2x2",
-    srcs = ["testdata/checkpoint-2x2x2.tgz"],
-    visibility = ["//jax_tpu_embedding/sparsecore/lib/flax/nnx:__pkg__"],
 )
 
 py_binary(
