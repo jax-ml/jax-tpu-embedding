@@ -30,6 +30,7 @@
 #include "include/grpcpp/support/server_callback.h"  // from @com_github_grpc_grpc
 #include "include/grpcpp/support/status.h"  // from @com_github_grpc_grpc
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce.pb.h" // from internal
+#include "jax_tpu_embedding/sparsecore/lib/core/grpc/grpc_credentials.h"
 #include "xla/tsl/concurrency/async_value_ref.h"  // from @xla
 #include "xla/tsl/concurrency/chain.h"  // from @xla
 #include "tsl/platform/env.h"  // from @tsl
@@ -148,11 +149,18 @@ void AllReduceServiceImpl::InitializeState(AllReduceState& state,
 ::grpc::ServerUnaryReactor* AllReduceServiceImpl::ContributeData(
     ::grpc::CallbackServerContext* context, const AllReduceData* request,
     AllReduceResponse* response) {
+  auto* reactor = context->DefaultReactor();
+  if (::grpc::Status auth_status = AuthorizePeer(context->auth_context().get());
+      !auth_status.ok()) {
+    LOG(WARNING) << "Task " << task_id_ << " rejecting unauthorized RPC from "
+                 << context->peer() << ": " << auth_status.error_message();
+    reactor->Finish(auth_status);
+    return reactor;
+  }
   VLOG(2) << "Task " << task_id_
           << " received data for sync_key: " << request->sync_key()
           << " from peer: " << context->peer()
           << " claiming src_rank: " << request->src_rank();
-  auto* reactor = context->DefaultReactor();
   if (request->src_rank() < 0 || request->src_rank() >= num_tasks_ ||
       request->src_rank() == task_id_) {
     LOG(WARNING) << "Task " << task_id_

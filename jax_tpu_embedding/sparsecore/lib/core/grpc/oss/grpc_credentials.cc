@@ -14,8 +14,10 @@
 
 #include <memory>
 
+#include "include/grpcpp/security/auth_context.h"  // from @com_github_grpc_grpc
 #include "include/grpcpp/security/credentials.h"  // from @com_github_grpc_grpc
 #include "include/grpcpp/security/server_credentials.h"  // from @com_github_grpc_grpc
+#include "include/grpcpp/support/status.h"  // from @com_github_grpc_grpc
 
 namespace jax_sc_embedding {
 namespace rpc {
@@ -28,6 +30,10 @@ std::shared_ptr<::grpc::ServerCredentials> GetDefaultServerCredentials() {
 // Returns insecure credentials for use when creating a gRPC channel.
 std::shared_ptr<::grpc::ChannelCredentials> GetDefaultChannelCredentials() {
   return ::grpc::InsecureChannelCredentials();
+}
+
+::grpc::Status AuthorizePeer(const ::grpc::AuthContext* /*auth_context*/) {
+  return ::grpc::Status::OK;
 }
 
 }  // namespace rpc

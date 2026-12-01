@@ -70,6 +70,7 @@ cc_library(
     deps = [
         ":all_reduce_cc_grpc_proto",
         ":all_reduce_cc_proto",
+        ":grpc_credentials",
         "@com_github_grpc_grpc//:grpc++",
         "@com_google_absl//absl/algorithm:container",
         "@com_google_absl//absl/base:core_headers",
