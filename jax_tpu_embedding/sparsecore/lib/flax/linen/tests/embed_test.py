@@ -227,7 +227,9 @@ class EmbeddingLayerTest(parameterized.TestCase):
         )
         for i, local_device in enumerate(devices)
     ]
-    sharding = NamedSharding(sc_module.mesh, P(sc_module.sharding_axis, None))
+    mesh = sc_module.mesh
+    self.assertIsInstance(mesh, jax.sharding.Mesh)
+    sharding = NamedSharding(mesh, P(sc_module.sharding_axis, None))
     embedding_variables = {
         'table_a': embedding.EmbeddingVariables(
             table=jax.make_array_from_single_device_arrays(
@@ -253,13 +255,13 @@ class EmbeddingLayerTest(parameterized.TestCase):
         embedding_lookup_input,
     )
 
-    out_sharding = nn.get_sharding(var_spec, sc_module.mesh)
+    out_sharding = nn.get_sharding(var_spec, mesh)
 
     params = jax.jit(
         sc_module.init,
         in_shardings=(
-            NamedSharding(sc_module.mesh, P()),
-            NamedSharding(sc_module.mesh, P(sc_module.sharding_axis)),
+            NamedSharding(mesh, P()),
+            NamedSharding(mesh, P(sc_module.sharding_axis)),
         ),
         out_shardings=out_sharding,
     )(
@@ -636,7 +638,9 @@ class EmbeddingLayerTest(parameterized.TestCase):
         )
         for i, local_device in enumerate(devices)
     ]
-    sharding = NamedSharding(sc_module.mesh, P(sc_module.sharding_axis, None))
+    mesh = sc_module.mesh
+    self.assertIsInstance(mesh, jax.sharding.Mesh)
+    sharding = NamedSharding(mesh, P(sc_module.sharding_axis, None))
     embedding_variables = {
         'table_a': embedding.EmbeddingVariables(
             table=jax.make_array_from_single_device_arrays(
@@ -653,13 +657,13 @@ class EmbeddingLayerTest(parameterized.TestCase):
         jax.random.PRNGKey(0),
         embedding_lookup_input,
     )
-    out_sharding = nn.get_sharding(var_spec, sc_module.mesh)
+    out_sharding = nn.get_sharding(var_spec, mesh)
 
     params = jax.jit(
         sc_module.init,
         in_shardings=(
-            NamedSharding(sc_module.mesh, P()),
-            NamedSharding(sc_module.mesh, P(sc_module.sharding_axis)),
+            NamedSharding(mesh, P()),
+            NamedSharding(mesh, P(sc_module.sharding_axis)),
         ),
         out_shardings=out_sharding,
     )(
@@ -870,6 +874,202 @@ class EmbeddingLayerTest(parameterized.TestCase):
     )
 
     self.assertLen(params_updates, 1)
+
+  def test_abstract_mesh_validation_and_standalone_init(self) -> None:
+    devices = jax.devices()
+    sharding_axis = 'x'
+    mesh = jax.sharding.Mesh(devices, sharding_axis)
+    feature_specs = (self.feature_spec_a,)
+    embedding.prepare_feature_specs_for_training(
+        feature_specs,
+        global_device_count=mesh.size,
+        num_sc_per_device=utils.num_sparsecores_per_device(devices[0]),
+    )
+
+    with self.assertRaisesRegex(ValueError, 'AbstractMesh cannot be empty'):
+      embed.SparseCoreEmbed(
+          feature_specs=feature_specs,
+          _mesh=jax.sharding.AbstractMesh((), ()),
+          sharding_axis=sharding_axis,
+      )
+
+    concrete_module = embed.SparseCoreEmbed(
+        feature_specs=feature_specs,
+        _mesh=mesh,
+        sharding_axis=sharding_axis,
+    )
+    abstract_module = embed.SparseCoreEmbed(
+        feature_specs=feature_specs,
+        _mesh=mesh.abstract_mesh,
+        sharding_axis=sharding_axis,
+    )
+    self.assertEqual(
+        abstract_module.num_sc_per_device, concrete_module.num_sc_per_device
+    )
+    self.assertEqual(
+        abstract_module.sc_simd_width, concrete_module.sc_simd_width
+    )
+    self.assertEqual(
+        abstract_module.hbm_word_size_in_4b, concrete_module.hbm_word_size_in_4b
+    )
+    self.assertEqual(abstract_module.num_shards, concrete_module.num_shards)
+
+    with self.assertRaisesRegex(
+        ValueError, 'preprocess_inputs requires a concrete jax.sharding.Mesh'
+    ):
+      abstract_module.preprocess_inputs(
+          step=0,
+          features=(self.input_tensor,),
+          features_weights=None,
+      )
+
+  def test_forward_and_backward_with_abstract_mesh(self) -> None:
+    devices = jax.devices()
+    device_count = len(devices)
+    num_sc_per_device = utils.num_sparsecores_per_device(devices[0])
+    sharding_axis = 'x'
+    mesh = jax.sharding.Mesh(devices, sharding_axis)
+    abstract_mesh = mesh.abstract_mesh
+
+    feature_specs = (self.feature_spec_a,)
+    embedding.prepare_feature_specs_for_training(
+        feature_specs,
+        global_device_count=device_count,
+        num_sc_per_device=num_sc_per_device,
+    )
+
+    concrete_module = embed.SparseCoreEmbed(
+        feature_specs=feature_specs,
+        _mesh=mesh,
+        sharding_axis=sharding_axis,
+    )
+    embedding_lookup_input = concrete_module.preprocess_inputs(
+        step=42,
+        features=(self.input_tensor,),
+        features_weights=None,
+    )
+
+    with jax.sharding.use_abstract_mesh(abstract_mesh):
+      sc_module = embed.SparseCoreEmbed(
+          feature_specs=feature_specs,
+          _mesh=jax.sharding.get_abstract_mesh(),
+          sharding_axis=sharding_axis,
+      )
+      var_spec = jax.eval_shape(
+          sc_module.init,
+          jax.random.PRNGKey(0),
+          embedding_lookup_input,
+      )
+
+    padded_vocab_a = (
+        self.feature_spec_a.table_spec.setting_in_stack.padded_vocab_size
+    )
+    padded_dim_a = (
+        self.feature_spec_a.table_spec.setting_in_stack.padded_embedding_dim
+    )
+    self.assertEqual(
+        var_spec['params'][_EMBED_PARAM].value['table_a'].table.shape,
+        (padded_vocab_a, padded_dim_a),
+    )
+
+    out_sharding = nn.get_sharding(var_spec, mesh)
+    params = jax.jit(
+        sc_module.init,
+        in_shardings=(
+            NamedSharding(mesh, P()),
+            NamedSharding(mesh, P(sharding_axis)),
+        ),
+        out_shardings=out_sharding,
+    )(
+        jax.random.PRNGKey(0),
+        embedding_lookup_input,
+    )
+
+    with jax.set_mesh(mesh):
+      eager_params = sc_module.init(
+          jax.random.PRNGKey(0),
+          embedding_lookup_input,
+      )
+    self.assertEqual(
+        eager_params['params'][_EMBED_PARAM].value['table_a'].table.shape,
+        (padded_vocab_a, padded_dim_a),
+    )
+
+    emb_table_a = test_utils.row_initialize_with_padding(
+        self.feature_spec_a.table_spec, pad_value=_PAD_VALUE
+    )
+    emb_table_a_sharded = utils.shard_emb_table(
+        emb_table_a,
+        num_devices=device_count,
+        num_sc_per_device=num_sc_per_device,
+    )
+    table_a_arrays = [
+        jax.device_put(emb_table_a_sharded[i], device=local_device)
+        for i, local_device in enumerate(devices)
+    ]
+    embedding_variables = {
+        'table_a': embedding.EmbeddingVariables(
+            table=jax.make_array_from_single_device_arrays(
+                shape=(padded_vocab_a, padded_dim_a),
+                sharding=NamedSharding(mesh, P(sharding_axis, None)),
+                arrays=table_a_arrays,
+            ),
+            slot=embedding_spec.SGDSlotVariables(),
+        ),
+    }
+    params['params'][_EMBED_PARAM] = params['params'][
+        _EMBED_PARAM
+    ].replace_boxed(embedding_variables)
+
+    with jax.set_mesh(mesh):
+      activations = jax.jit(sc_module.apply)(params, embedding_lookup_input)
+      activations_grad = (jnp.ones((_BATCH_SIZE, _DIM_A), dtype=jnp.float32),)
+      params_updates = jax.jit(
+          functools.partial(sc_module.apply, method=sc_module.apply_gradient),
+      )(
+          params,
+          activations_grad,
+          embedding_lookup_input,
+      )
+
+    expected_emb_activations = np.broadcast_to(
+        np.array(
+            [
+                [11.0],
+                [3.0],
+                [9.0],
+                [26.0],
+                [29.0],
+                [31.0],
+                [67.0],
+                [57.0],
+                [15.0],
+                [13.0],
+                [11.0],
+                [8.0],
+                [17.0],
+                [42.0],
+                [30.0],
+                [26.0],
+            ],
+            dtype=np.float32,
+        ),
+        (_BATCH_SIZE, _DIM_A),
+    )
+    np.testing.assert_equal(activations[0], expected_emb_activations)
+
+    expected_grad_table_a = np.full(
+        (padded_vocab_a, padded_dim_a), _PAD_VALUE, dtype=np.float32
+    )
+    for i, array in enumerate(embedding_variables['table_a'][0]):
+      col_id = array[0]
+      new_col_id = col_id - (count_num(self.input_tensor, col_id) * 0.01)
+      expected_grad_table_a[i, :_DIM_A] = np.full(
+          (1, _DIM_A), new_col_id, dtype=np.float32
+      )
+    np.testing.assert_equal(
+        params_updates[_EMBED_PARAM]['table_a'][0], expected_grad_table_a
+    )
 
 
 if __name__ == '__main__':

@@ -13,6 +13,7 @@
 # limitations under the License.
 """SparseCore embedding layer."""
 
+import contextlib
 import functools
 import math
 from typing import Any, Callable, Mapping, TypeVar, override
@@ -50,7 +51,7 @@ class WithSparseCoreLayout(nn.Partitioned[A]):
   # Flax Partitioned.
   @override
   def get_sharding(  # pyrefly: ignore[bad-override]
-      self, mesh: jax.sharding.Mesh
+      self, mesh: utils.MeshLike
   ) -> jax.sharding.Sharding | jax_layout.Format:
     assert mesh is not None
     return utils.embedding_table_format(mesh, self.get_partition_spec())
@@ -65,7 +66,7 @@ SparseCoreLayoutInitializer = Callable[
 def with_sparsecore_layout(
     fn: EmbeddingInitializer,
     names: PartitionNames,
-    mesh: jax.sharding.Mesh,
+    mesh: utils.MeshLike,
 ) -> SparseCoreLayoutInitializer:
   """Wraps a function to add a SparseCore layout."""
 
@@ -82,7 +83,7 @@ def with_sparsecore_layout(
     return WithSparseCoreLayout(
         fn(*args, **kwargs),
         names,  # pyrefly: ignore[bad-argument-type]
-        mesh=mesh,
+        mesh=mesh,  # pyrefly: ignore[bad-argument-type]
     )
 
   return wrapper
@@ -97,7 +98,7 @@ class SparseCoreEmbed(nn.Module):
   # Axis or tuple of axes in the mesh to use for sharding.
   sharding_axis: str | tuple[str, ...] = 'sparsecore_sharding'
   # Mesh to use for the embedding layer. Initialized in __post_init__.
-  _mesh: jax.sharding.Mesh | None = None
+  _mesh: utils.MeshLike | None = None
   # Sharding strategy for embedding tables.
   table_sharding_strategy: str = 'MOD'
   enable_minibatching: bool = False
@@ -116,27 +117,35 @@ class SparseCoreEmbed(nn.Module):
       )
       self._mesh = jax.sharding.Mesh(jax.devices(), axis_names)
 
-    self.num_sc_per_device = utils.num_sparsecores_per_device(
-        self._mesh.devices.item(0)
-    )
-    try:
-      self.sc_simd_width = utils.sparsecore_simd_width(
-          self._mesh.devices.item(0)
+    if isinstance(self._mesh, jax.sharding.AbstractMesh):
+      if self._mesh.empty:
+        raise ValueError('AbstractMesh cannot be empty.')
+      device = None
+      mesh_ctx = (
+          jax.sharding.use_abstract_mesh(self._mesh)
+          if jax.sharding.get_abstract_mesh() != self._mesh
+          else contextlib.nullcontext()
       )
-    except (ValueError, IndexError):
-      self.sc_simd_width = 8
+    else:
+      device = self._mesh.devices.item(0)
+      mesh_ctx = contextlib.nullcontext()
 
-    try:
-      self.hbm_word_size_in_4b = utils.hbm_word_size_in_4b(
-          self._mesh.devices.item(0)
-      )
-    except (ValueError, IndexError):
-      self.hbm_word_size_in_4b = 8
+    with mesh_ctx:
+      self.num_sc_per_device = utils.num_sparsecores_per_device(device)
+      try:
+        self.sc_simd_width = utils.sparsecore_simd_width(device)
+      except (ValueError, IndexError):
+        self.sc_simd_width = 8
+
+      try:
+        self.hbm_word_size_in_4b = utils.hbm_word_size_in_4b(device)
+      except (ValueError, IndexError):
+        self.hbm_word_size_in_4b = 8
 
     super().__post_init__()
 
   @property
-  def mesh(self) -> jax.sharding.Mesh:
+  def mesh(self) -> utils.MeshLike:
     """Returns the resolved mesh, guaranteed non-None after __post_init__."""
     assert self._mesh is not None
     return self._mesh
@@ -167,14 +176,17 @@ class SparseCoreEmbed(nn.Module):
 
   @override
   def setup(self):
-    bypass_mesh_check = len(
-        self.mesh.devices
-    ) != jax.device_count() or isinstance(self.sharding_axis, (tuple, list))
+    mesh = self.mesh
+    bypass_mesh_check = (
+        isinstance(mesh, jax.sharding.AbstractMesh)
+        or len(mesh.devices) != jax.device_count()
+        or isinstance(self.sharding_axis, (tuple, list))
+    )
     initializer = functools.partial(
         embedding.init_embedding_variables,
         table_specs=embedding.get_table_specs(self.feature_specs),
         global_sharding=jax.sharding.NamedSharding(
-            self.mesh, self.embedding_table_partition
+            mesh, self.embedding_table_partition
         ),
         num_sparsecore_per_device=self.num_sc_per_device,
         bypass_mesh_check=bypass_mesh_check,
@@ -220,13 +232,23 @@ class SparseCoreEmbed(nn.Module):
 
     Returns:
       The processed data for embedding lookup.
+
+    Raises:
+      ValueError: If the layer was constructed with an `AbstractMesh` instead
+        of a concrete `jax.sharding.Mesh`.
     """
+    mesh = self.mesh
+    if isinstance(mesh, jax.sharding.AbstractMesh):
+      raise ValueError(
+          'preprocess_inputs requires a concrete jax.sharding.Mesh, got'
+          f' AbstractMesh: {mesh}'
+      )
     return embedding.preprocess_sparse_dense_matmul_input(
         features,
         features_weights,
         self.feature_specs,
-        local_device_count=self.mesh.local_mesh.size,
-        global_device_count=self.mesh.size,
+        local_device_count=mesh.local_mesh.size,
+        global_device_count=mesh.size,
         num_sc_per_device=self.num_sc_per_device,
         sharding_strategy=self.table_sharding_strategy,
         batch_number=step,
