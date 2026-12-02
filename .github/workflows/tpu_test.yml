@@ -7,12 +7,11 @@ on:
     paths-ignore:
       - '**.md'
       - '**.rst'
+  # Do not add `paths-ignore` to `pull_request`: required status checks wait
+  # for `tpu-test` on every PR and hang until timeout if the workflow is skipped.
   pull_request:
     branches:
       - main
-    paths-ignore:
-      - '**.md'
-      - '**.rst'
   schedule:
     - cron: "0 6 * * *" # Daily at 06:00 UTC
   workflow_dispatch:
