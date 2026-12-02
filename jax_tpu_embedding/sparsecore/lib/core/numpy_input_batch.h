@@ -14,6 +14,8 @@
 #ifndef JAX_TPU_EMBEDDING_SPARSECORE_LIB_CORE_NUMPY_INPUT_BATCH_H_
 #define JAX_TPU_EMBEDDING_SPARSECORE_LIB_CORE_NUMPY_INPUT_BATCH_H_
 
+#include <Python.h>
+
 #include <cstdint>
 #include <optional>
 
@@ -63,6 +65,14 @@ class NumpySparseInputBatch : public AbstractInputBatch {
       id_count_ = feature_.shape(0) * feature_.shape(1);
       is_int64_ = feature_.dtype().kind() == 'i' &&
                   feature_.itemsize() == sizeof(int64_t);
+      // Cast dense arrays upfront while holding the GIL/thread state so worker
+      // threads can read raw buffers without acquiring the GIL or touching
+      // pybind11 internals concurrently.
+      feature_ = is_int64_ ? py::array(feature_.cast<py::array_t<int64_t>>())
+                           : py::array(feature_.cast<py::array_t<int>>());
+      if (weights_.has_value()) {
+        weights_ = weights_->cast<py::array_t<float>>();
+      }
     }
   }
 
@@ -95,10 +105,10 @@ class NumpySparseInputBatch : public AbstractInputBatch {
   void ExtractCooTensorsImpl(
       const ExtractCooTensorsOptions& options,
       ExtractedCooTensorsPerSparseCoreT<ColIdT>& coo_tensors);
-  const py::array feature_;
+  py::array feature_;
   // NOTE: stored as optional<py::array> instead of py::object to avoid GIL
   // locking to cast to array every time.
-  const std::optional<const py::array> weights_;
+  std::optional<py::array> weights_;
   int64_t id_count_;
   bool is_int64_ = false;
 };

@@ -110,6 +110,18 @@ py_test(
 )
 
 py_test(
+    name = "pybind_gil_test",
+    timeout = "short",
+    srcs = [
+        "pybind_gil_test.py",
+    ],
+    type_checking = True,
+    deps = [
+        "//jax_tpu_embedding/sparsecore/lib/core:pybind_input_preprocessing",  # buildcleaner: keep
+    ],
+)
+
+py_test(
     name = "pybind_input_preprocessing_test",
     srcs = [
         "pybind_input_preprocessing_test.py",
@@ -117,6 +129,8 @@ py_test(
     env = {
         "JAX_PLATFORMS": "cpu",
     },
+    # The free-threading tests need their threads to run on separate cores.
+    tags = ["cpu:4"],
     type_checking = True,
     deps = [
         ":test_utils",
