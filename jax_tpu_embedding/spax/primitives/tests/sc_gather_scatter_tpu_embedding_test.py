@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for SparseCore (SC) combined gather and scatter with `compute_on`."""
+"""Tests for SparseCore combined gather and scatter in a `tpu_embedding` region."""
 
 from absl.testing import absltest
 import jax
@@ -86,7 +86,7 @@ class SCGatherScatterTest(absltest.TestCase):
     buffer = np.zeros((batch_size, embedding_dim), dtype=np.float32)
     expected = f_tc(table, gather_ids, scatter_ids, buffer)
     mesh = jax.sharding.Mesh(jax.devices(), axis_names=("i",))
-    # SparseCore tiling (T(8)) is required for LEM serving paths.
+    # SparseCore tiling (T(8)) is required for SparseCore serving paths.
     sc_layout = layout.Layout(major_to_minor=(0, 1), tiling=((8,),))
     sharding = layout.Format(
         sc_layout,

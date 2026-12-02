@@ -28,7 +28,8 @@ from jax_tpu_embedding.spax.optimizer import base as optimizer_base
 # the strategy when omitted:
 # ---- Ragged `(values, row_splits)`;
 # ---- CSR `(row_ptrs, indices, segment_ids, gains)`;
-# ---- Serving `(gather_ids[, scatter_ids][, gains][, row_lengths])`.
+# ---- Serving
+#      `(gather_ids[, scatter_ids][, gains][, row_lengths][, row_splits])`.
 RawInputs: TypeAlias = jax.Array | tuple[jax.Array, ...]
 
 
@@ -305,7 +306,7 @@ class LookupStrategy(abc.ABC):
         `DenseLookupStrategy`), or for local-only strategies
         (`ServingLookupStrategy`) that do not partition IDs across shards;
         required whenever `num_shards > 1` (and by `RaggedLookupStrategy` /
-        `CsrLookupStrategy`).
+        `DedupedCsrLookupStrategy`).
       num_shards: Number of shards the table is partitioned across. Can be
         `None` for single-shard / unsharded execution (defaults to `1`, skipping
         shard partitioning and sorting) or for local-only strategies

@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Toy model for the minimal V2 SparseCore embedding API with a sharded table."""
+"""Sharded CSR table toy model for SPAX using sparse_map_row."""
 
 from absl import app
 import jax
@@ -222,8 +222,6 @@ def main(argv):
 
   compiler_options = {
       "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-      # Keep ragged all-to-alls from racing with SparseCore tile tasks on their
-      # Spmem bounce buffer.
       "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": True,
   }
 

@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Toy model for the minimal V2 SparseCore embedding API (Univalent)."""
+"""Toy replicated univalent embedding model for SPAX."""
 
 from collections.abc import Mapping, Sequence
 import time

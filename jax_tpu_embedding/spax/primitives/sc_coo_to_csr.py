@@ -80,7 +80,7 @@ def sc_coo_to_csr(
     num_col_ids: Upper bound on `col_ids` (`shard_vocab_size`) used when
       `merge_row_and_col_ids=True`.
     enable_megacore: Whether to execute in SparseCore MegaCore mode.
-    unroll_factor: Loop unroll factor for the SparseCore radix sort emitter.
+    unroll_factor: Loop unroll factor for the SparseCore sort.
 
   Returns:
     A tuple `(row_pointers, *sorted_values)` where `row_pointers` has shape

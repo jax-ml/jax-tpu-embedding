@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Toy model for the minimal V2 SparseCore embedding API with a sharded table."""
+"""Sharded table toy model for SPAX."""
 
 from absl import app
 from absl import logging
@@ -55,25 +55,6 @@ def main(argv):
   key = jax.random.PRNGKey(0)
   k_table, k_indices = jax.random.split(key, 2)
 
-  # Keep these for testing if needed.
-  # embedding_table = jnp.array(
-  #     [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8]],
-  #     dtype=jnp.float32,
-  # )
-  # raw_indices = (
-  #     jnp.array([[1, 2], [6, 7], [0, 5], [3, 2]])
-  #     if num_devices == 4
-  #     else jnp.array([
-  #         [1, 2],
-  #         [6, 7],
-  #         [5, 0],
-  #         [2, 3],
-  #         [1, 2],
-  #         [6, 7],
-  #         [5, 0],
-  #         [2, 3],
-  #     ])
-  # )
   embedding_table = jax.random.uniform(
       k_table, shape=(vocab_size, embedding_dim), minval=-0.1, maxval=0.1
   )

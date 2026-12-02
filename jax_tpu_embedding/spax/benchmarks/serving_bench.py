@@ -38,11 +38,11 @@ from jax_tpu_embedding.spax.testing import serving_fixtures
 import numpy as np
 
 _NUM_TABLES = flags.DEFINE_integer(
-    "num_tables", 86, "Number of synthetic serving tables.", lower_bound=1
+    "num_tables", 64, "Number of synthetic serving tables.", lower_bound=1
 )
 _NUM_UNIVALENT = flags.DEFINE_integer(
     "num_univalent",
-    61,
+    32,
     "Number of tables configured as univalent.",
     lower_bound=0,
 )

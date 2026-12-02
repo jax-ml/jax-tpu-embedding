@@ -201,8 +201,6 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     row_ptrs = jax.device_put(row_ptrs_np, input_sharding_1d)
     compiler_options = {
         "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        # Keep ragged all-to-alls from racing with SparseCore tile tasks on
-        # their Spmem bounce buffer.
         "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
             True
         ),
@@ -362,8 +360,6 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     )
     compiler_options = {
         "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        # Keep ragged all-to-alls from racing with SparseCore tile tasks on
-        # their Spmem bounce buffer.
         "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
             True
         ),
@@ -525,8 +521,6 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     opt_state = opt.init(embedding_table_sharded)
     compiler_options = {
         "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        # Keep ragged all-to-alls from racing with SparseCore tile tasks on
-        # their Spmem bounce buffer.
         "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
             True
         ),
@@ -654,8 +648,6 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     opt_state = opt.init(embedding_table_sharded)
     compiler_options = {
         "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        # Keep ragged all-to-alls from racing with SparseCore tile tasks on
-        # their Spmem bounce buffer.
         "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
             True
         ),

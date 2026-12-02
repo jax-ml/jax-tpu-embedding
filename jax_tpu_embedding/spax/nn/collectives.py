@@ -115,16 +115,9 @@ def all_to_all_metadata_sc(
 ) -> jax.Array:
   """Coordinates metadata across devices using ragged all-to-all.
 
-  Uses a `[num_devices, METADATA_WIDTH]` `ragged-all-to-all` with unit counts,
-  one `T(8)` row per device, instead of the XLA reference's dense
-  `all-to-all(s32[num_devices, 8, 128])` + `bitcast` +
-  `gather(flat_a2a, iota * 1024)` because:
-    1. A single-use `iota * 1024` index producer fuses into a static `gather`
-       that cannot lower when operand and output shapes differ.
-    2. When `num_devices % 8 != 0` (e.g. 4 chips on 2x2 TPU v5p), an unmasked
-       `gather` reads all 8 physical `:T(8)` lanes, corrupting padding lanes
-       `num_devices..7` with out-of-bounds memory and causing downstream
-       `SparseGather` to stall.
+  Exchanges one `METADATA_WIDTH`-element row per peer device via
+  `ragged-all-to-all` into an 8-aligned output buffer so padding rows remain
+  zero-initialized when `num_devices` is not a multiple of `METADATA_WIDTH`.
 
   Args:
     metadata: 1D metadata array of shape `[num_devices]`.

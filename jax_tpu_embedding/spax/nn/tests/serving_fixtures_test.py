@@ -27,9 +27,9 @@ class ServingFixturesTest(parameterized.TestCase):
 
   def test_synthetic_serving_tables_shape_statistics(self):
     configs = serving_fixtures.synthetic_serving_tables()
-    self.assertLen(configs, 86)
-    self.assertEqual(sum(config.is_univalent for config in configs), 61)
-    self.assertLen({config.name for config in configs}, 86)
+    self.assertLen(configs, 64)
+    self.assertEqual(sum(config.is_univalent for config in configs), 32)
+    self.assertLen({config.name for config in configs}, 64)
     for config in configs:
       self.assertIn(config.dim, (8, 16, 32, 64))
       self.assertBetween(config.batch_size, 64, 512)

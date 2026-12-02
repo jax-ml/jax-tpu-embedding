@@ -13,11 +13,11 @@
 # limitations under the License.
 """Synthetic serving fixtures for multi-table embedding workloads.
 
-The default configuration mirrors a production-scale serving workload: 86
-tables, 61 of them univalent, embedding dimensions from 8 to 64, per-table batch
-sizes from 64 to 512, and multivalent valencies from 1 to 256, with most
-multivalent tables using a MEAN combiner. Vocabulary sizes are capped by
-`vocab_cap` so the same fixture serves both small unit tests and full-size
+The default configuration generates a 64-table synthetic serving workload
+(32 univalent and 32 multivalent) with embedding dimensions from 8 to 64,
+per-table batch sizes from 64 to 512, and multivalent valencies from 1 to 256,
+with most multivalent tables using a MEAN combiner. Vocabulary sizes are capped
+by `vocab_cap` so the same fixture serves both small unit tests and larger
 benchmarks.
 
 ID buffers follow the host contract used by `ServingLookupStrategy`: valid
@@ -37,7 +37,7 @@ import numpy as np
 PAD_VALUE = 2**31 - 1
 
 # (dim, weight) pairs for the synthetic embedding dimension distribution.
-_DIM_WEIGHTS = ((8, 0.35), (16, 0.35), (32, 0.2), (64, 0.1))
+_DIM_WEIGHTS = ((8, 0.25), (16, 0.25), (32, 0.25), (64, 0.25))
 _BATCH_SIZES = (64, 128, 256, 512)
 _VALENCIES = (1, 2, 4, 8, 16, 32, 64, 128, 256)
 
@@ -124,10 +124,10 @@ class ServingQuery:
 
 def synthetic_serving_tables(
     *,
-    num_tables: int = 86,
-    num_univalent: int = 61,
+    num_tables: int = 64,
+    num_univalent: int = 32,
     vocab_cap: int = 1 << 20,
-    mean_fraction: float = 0.9,
+    mean_fraction: float = 0.8,
     dtype: jax.typing.DTypeLike = jnp.float32,
     seed: int = 0,
 ) -> Sequence[ServingTableConfig]:

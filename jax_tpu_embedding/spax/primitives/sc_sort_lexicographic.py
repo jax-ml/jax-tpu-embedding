@@ -64,13 +64,13 @@ def sc_sort_lexicographic(
     num_rows: Number of logical CSR rows in `[1, row_pointers.shape[0]]`.
       Defaults to `row_pointers.shape[0]`.
     max_non_zeroes_per_row: Maximum number of non-zero elements in any single
-      CSR row (allocated in `tile_spmem`, must be a multiple of 8). Defaults to
+      CSR row (allocated in `TileSPMEM`, must be a multiple of 8). Defaults to
       `col_ids.shape[0]`.
     key_bitwidth: Bitwidth of non-negative keys in `col_ids` in `[1, 32]`.
     is_input_padded: Whether the input CSR rows contain 8-element alignment
       padding (`max_pad_per_row = 8`).
     enable_megacore: Whether to execute in SparseCore MegaCore mode.
-    unroll_factor: Loop unroll factor for the SparseCore radix sort emitter.
+    unroll_factor: Loop unroll factor for the SparseCore sort.
 
   Returns:
     A tuple `(out_row_pointers, sorted_col_ids, *sorted_values)` with the same

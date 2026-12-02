@@ -181,7 +181,7 @@ class ScPallasLookupTest(parameterized.TestCase):
     compiled_hlo = fused_fn.lower(tables, indices, splits).compile().as_text()
     assert compiled_hlo is not None
     self.assertIn('execution_thread="sparsecore"', compiled_hlo)
-    self.assertIn('"offload":"OFFLOAD_KERNEL"', compiled_hlo)
+    self.assertIn("tpu_custom_call", compiled_hlo)
     self.assertNotRegex(
         compiled_hlo,
         r"f32\[(256,256|128,256|64,128)\][^\n]*=\s*f32\[[^\]]+\]\s*copy\(",

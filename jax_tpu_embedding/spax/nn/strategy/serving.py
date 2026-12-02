@@ -28,8 +28,7 @@ from jax_tpu_embedding.spax.nn import sharding
 from jax_tpu_embedding.spax.nn.strategy import base
 from jax_tpu_embedding.spax.optimizer import base as optimizer_base
 
-# SparseCore vector lane count; 2-D sublane scatters of this width shard across
-# all SparseCores in MegaCore mode.
+# SparseCore vector lane count for 2-D sublane-wide accumulation scatters.
 _SUBLANE_WIDTH = 8
 
 
@@ -37,11 +36,12 @@ class PadMode(enum.StrEnum):
   """How padded IDs (`gather_ids == pad_value`) are excluded from pooling."""
 
   # SparseCore rewrites padded IDs to row 0 with zero gain inside the fused
-  # SparseCore region; correct on every backend today.
+  # SparseCore region; correct on every backend.
   MASK = "mask"
-  # IDs are passed through untouched and `sc_gather`/`sc_scatter` are annotated
-  # with `_xla_sc_filter_index` for hardware-side filtering. Padded rows are
-  # undefined until the SparseCore compiler honors the annotation.
+  # IDs are passed through untouched and `sc_gather`/`sc_scatter` carry
+  # `pad_value` for backend-dependent hardware-side filtering. Padded entries
+  # are undefined on backends without sentinel filtering (and in gather-only
+  # lookups).
   HARDWARE = "hardware"
 
 
@@ -80,16 +80,7 @@ def _scatter_ids_from_row_lengths(
   if batch_size <= 1 or num_ids == 0:
     return jnp.zeros((num_ids,), dtype=jnp.int32)
   # Assumes `row_lengths` is int32 and cumulative row boundaries are within
-  # `[0, num_ids)`. If out-of-bounds (OOB) errors occur (e.g. when trailing rows
-  # are empty so boundary indices reach `num_ids`), restore `clamp_select` and
-  # `and_convert` masking:
-  #   row_idx = jax.lax.iota(jnp.int32, batch_size)
-  #   in_bounds = (
-  #       (row_idx < batch_size - 1) & (row_ends >= 0) & (row_ends < num_ids)
-  #   )
-  #   safe_ends = jnp.where(
-  #       row_idx < batch_size, jnp.clip(row_ends, 0, num_ids - 1), num_ids - 1
-  #   )
+  # `[0, num_ids)`.
   row_ends = jnp.cumsum(row_lengths)
   row_boundaries = primitives.sc_scatter(
       jnp.zeros((num_ids,), dtype=jnp.int32),
@@ -109,22 +100,7 @@ def _scatter_ids_from_row_splits(
   if batch_size <= 1 or num_ids == 0:
     return jnp.zeros((num_ids,), dtype=jnp.int32)
   # Assumes `row_splits` is int32 and internal row start indices are within
-  # `[0, num_ids)`. If out-of-bounds (OOB) errors occur (e.g. when trailing rows
-  # are empty so start indices reach `num_ids`), restore `clamp_select` and
-  # `and_convert` masking:
-  #   row_starts = row_splits[:batch_size].astype(jnp.int32)
-  #   row_idx = jax.lax.iota(jnp.int32, batch_size)
-  #   in_bounds = (
-  #       (row_idx > 0)
-  #       & (row_idx < batch_size)
-  #       & (row_starts >= 0)
-  #       & (row_starts < num_ids)
-  #   )
-  #   safe_starts = jnp.where(
-  #       row_idx < batch_size,
-  #       jnp.clip(row_starts, 0, num_ids - 1),
-  #       num_ids - 1,
-  #   )
+  # `[0, num_ids)`.
   row_boundaries = primitives.sc_scatter(
       jnp.zeros((num_ids,), dtype=jnp.int32),
       row_splits,
@@ -170,10 +146,10 @@ class ServingLookupStrategy(base.LookupStrategy):
 
   Padding: hosts commonly pad ID buffers to a static length with a sentinel
   (`pad_value`, e.g. `2**31 - 1`). Padding is detected on `gather_ids` and must
-  be tail-only: every entry at and after the first padded position is padding,
-  matching the hardware `filter_index` contract. Padded entries contribute
-  nothing to pooled samples and are excluded from `row_lengths`; in gather-only
-  lookups a padded row yields a zero vector under `PadMode.MASK`.
+  be tail-only: every entry at and after the first padded position is padding.
+  Padded entries contribute nothing to pooled samples and are excluded from
+  `row_lengths`; in gather-only lookups a padded row yields a zero vector under
+  `PadMode.MASK` and an unspecified value under `PadMode.HARDWARE`.
 
   This strategy is forward-only (inference) and does not support backward
   passes.
@@ -441,9 +417,8 @@ class ServingLookupStrategy(base.LookupStrategy):
           if valid is None
           else valid.astype(jnp.float32)
       )
-      # Use a 2-D sublane-wide scatter instead of a 1-D element scatter so
-      # multi-core SparseCore lowering shards the accumulation across all
-      # SparseCores rather than executing an unpredicated single-core scatter.
+      # Accumulate row counts with a 2-D sublane-wide scatter so the reduction
+      # distributes across all SparseCores in MegaCore mode.
       weights_2d = jnp.broadcast_to(
           weights[:, None], (scatter_ids.shape[0], _SUBLANE_WIDTH)
       )

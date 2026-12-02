@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""SPAX Neural Network module for SparseCore single-table embedding execution."""
+"""SPAX Neural Network module for SparseCore embedding execution."""
 
 from jax_tpu_embedding.spax.nn import collectives
 from jax_tpu_embedding.spax.nn import combiner

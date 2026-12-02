@@ -28,9 +28,8 @@ from collections.abc import Iterator
 import contextlib
 import contextvars
 
-# Temporary trace-time guard while per-op `xla_metadata_call` wrappers remain
-# in `csr._run_sparse_map_row` and `collectives.ragged_a2a_sc` for strategies
-# that do not wrap their full pipeline in one `tpu_embedding` region.
+# Trace-time guard consulted by standalone strategy/collective wrappers so they
+# do not nest an `xla_metadata_call` inside an outer `tpu_embedding` region.
 _in_sc_region = contextvars.ContextVar("spax_in_sc_region", default=False)
 
 

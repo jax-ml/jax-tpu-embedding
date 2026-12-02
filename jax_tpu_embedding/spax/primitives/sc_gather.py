@@ -27,9 +27,8 @@ import jax.numpy as jnp
 
 sc_gather_p = jex.core.Primitive("sc_gather")
 
-# HLO frontend attribute carrying the padding sentinel of `sc_gather` /
-# `sc_scatter` indices, for a SparseCore compiler pass to translate into
-# `gather_config` / `scatter_config.filter_index` (hardware pad skipping).
+# HLO frontend attribute carrying the padding sentinel for `sc_gather` and
+# `sc_scatter` indices.
 FILTER_INDEX_FRONTEND_ATTR = "_xla_sc_filter_index"
 
 
@@ -46,10 +45,11 @@ def sc_gather(
       vector to gather elements from.
     indices: `[N]` (or `[N, 1]`) row indices into `operand`.
     pad_value: Optional sentinel index marking padding entries. When set, the
-      lowered HLO gather carries the frontend attribute
-      `_xla_sc_filter_index=<pad_value>` so a SparseCore compiler pass can skip
-      padded indices in hardware. This is annotation only: until the compiler
-      honours the attribute, callers must keep `indices` in bounds themselves.
+      lowered HLO gather attaches `FILTER_INDEX_FRONTEND_ATTR` as a hint for
+      SparseCore hardware filtering. Support is backend-dependent and skipped
+      output rows have unspecified values; callers that rely on portability or
+      defined padded rows must keep `indices` in bounds and mask padded outputs
+      themselves.
 
   Returns:
     `[N, dim]` gathered rows, or `[N]` gathered elements for a 1D `operand`.
@@ -62,7 +62,7 @@ def sc_gather(
 
 
 def set_filter_index_attr(op: ir.OpView, pad_value: int | None) -> None:
-  """Attaches the `_xla_sc_filter_index` frontend attribute to `op` if set."""
+  """Attaches the padding-sentinel frontend attribute to `op` if set."""
   if pad_value is None:
     return
   op.attributes["mhlo.frontend_attributes"] = ir.DictAttr.get(

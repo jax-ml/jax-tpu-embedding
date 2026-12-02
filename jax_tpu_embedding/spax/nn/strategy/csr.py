@@ -67,9 +67,9 @@ def _vary_like(x: jax.Array, like: jax.Array) -> jax.Array:
 
 
 def _any_greater_than(row_sizes: jax.Array, threshold: int) -> jax.Array:
-  """Scalar `True` if any row is longer than `threshold` (XLA `AnyGreaterThan`)."""
-  # Like XLA's `Sum`, count with a cumsum and read its last element: SparseCore
-  # cannot lower a reduction to a scalar.
+  """Scalar `True` if any row is longer than `threshold`."""
+  # Count with a cumsum and read its last element to keep the reduction on
+  # SparseCore.
   num_greater = jnp.cumsum((row_sizes > threshold).astype(jnp.int32))[-1:]
   return jnp.reshape(num_greater, ()) > 0
 
@@ -81,7 +81,7 @@ def _mark_row_boundaries(
 ) -> jax.Array:
   """Adds `updates` at the `row_ends` positions of a zero array.
 
-  XLA `MarkRowBoundaries`. Empty rows share a row end, so their updates add up.
+  Empty rows share a row end, so their updates add up.
 
   Args:
     row_ends: `[rows]` positions, sorted ascending, at most `num_positions`.
@@ -110,9 +110,9 @@ def _is_not_pad_and_dense_rank(
 ) -> tuple[jax.Array, jax.Array]:
   """Finds the alignment gaps of a CSR buffer from its row pointers.
 
-  XLA `ComputeIsNotPadMaskAndDenseRank`. Row `i` ends at `row_ptrs[i]` and the
-  next row starts at that end rounded up to `ROW_ALIGN`, so the positions in
-  between are padding. For `row_ptrs = [3, 10, ...]`:
+  Row `i` ends at `row_ptrs[i]` and the next row starts at that end rounded up
+  to `ROW_ALIGN`, so the positions in between are padding. For
+  `row_ptrs = [3, 10, ...]`:
 
     ends          = [0, 0, 0, 1, 0, 0, 0, 0,  0, 0, 1, ...]
     next starts   = [0, 0, 0, 0, 0, 0, 0, 0,  1, 0, 0, ...]
@@ -149,7 +149,7 @@ def _sort_key_bitwidth(max_key: int, pad_value: int) -> int:
     pad_value: Padding key, larger than every real key.
 
   Returns:
-    The `_xla_sc_key_bitwidth` for the sort.
+    Minimum key bitwidth for the SparseCore radix sort.
   """
   key_bitwidth = max(1, max_key.bit_length()) + 1
   low_bits = (1 << key_bitwidth) - 1
@@ -187,7 +187,7 @@ def _reduce_duplicates_fn(
     max_unique_ids: int,
     pad_value: int,
 ) -> tuple[jax.Array, ...]:
-  """Per-row body of the stage 1 duplicate reduction (XLA `%reduce_duplicates`).
+  """Per-row body of the stage 1 duplicate reduction.
 
   Args:
     unused_row_idx: Index of the row being mapped.
@@ -224,7 +224,7 @@ def _unique_mask_fn(
     *,
     pad_value: int,
 ) -> tuple[jax.Array, ...]:
-  """Per-row body of the stage 1 unique mask (XLA `%calculate_unique_mask`)."""
+  """Per-row body of the stage 1 unique mask."""
   del unused_row_idx, unused_nnz
   return (_uniques_mask_pred(local_ids, pad_value).astype(jnp.int32),)
 
@@ -239,10 +239,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
 
   Sharded lookups and updates must be compiled with
   `xla_tpu_sc_enable_collectives_in_tpu_embedding` and
-  `xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer`: the
-  ragged all-to-alls are not serialized against each other or against the
-  backward sort, and the second flag keeps them from racing on SparseCore
-  shared memory.
+  `xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer` enabled.
 
   Each variable-window step checks at runtime whether any CSR row is longer
   than its per-row limit and, if so, falls back to a fixed-window
@@ -262,8 +259,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       `sparse_map_row`s. Required.
     max_unique_ids_per_device: Upper bound on the distinct ids a TPU device
       sends to any one target TPU device shard (one CSR row). Width of the stage
-      1 ELL table and per-device capacity of every exchange buffer (XLA
-      `max_unique_nonzeros_per_row`). Required.
+      1 ELL table and per-device capacity of every exchange buffer. Required.
     pad_value: Id that pads the CSR `indices` and `segment_ids`. It must be
       larger than every real id and sample id, because the SparseCore sorts rely
       on padding sorting last; a smaller value (e.g. `-1`) silently gives wrong
@@ -344,15 +340,13 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
   ) -> tuple[jax.Array, jax.Array, jax.Array, base.StrategyContext]:
     """Stage 1: Deduplicates ids on SparseCore and derives the send metadata.
 
-    XLA `%sc_forward_pass` (Stage 1): `SparseMapRow(reduce_duplicates)` writes
-    each row's distinct ids into an ELL table and returns the per-row unique
-    counts (`unique_row_sizes`); `SparseMapRow(calculate_unique_mask)` followed
-    by a masked flat cumsum (`%calculate_global_reverse_index`) gives the global
+    First writes each row's distinct ids into an ELL table via `sparse_map_row`
+    and computes the per-row unique counts (`unique_row_sizes`); a second
+    `sparse_map_row` pass followed by a masked flat cumsum produces the global
     reverse index.
 
     A row longer than `max_ids_per_device` switches to
-    `_fixed_window_reduce_duplicates` instead (XLA
-    `FixedOrVariableWindowReduceDuplicates`), which packs the rows back to back
+    `_fixed_window_reduce_duplicates` instead, which packs the rows back to back
     in the same buffer and returns the packed send offsets.
 
     Args:
@@ -412,8 +406,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       )
       # `sparse_map_row` writes `pad_value` into the alignment gap after each
       # row of a 1D integer output and leaves the tail after the last row
-      # untouched, so re-mask with the input ids like
-      # `%calculate_global_reverse_index` does.
+      # untouched, so re-mask with the input ids.
       uniques_mask = jnp.where(indices != self.pad_value, uniques_mask, 0)
       # `jax.lax.cond` requires both branches to vary over the same manual mesh
       # axes, which `sparse_map_row` outputs are not marked with.
@@ -440,8 +433,8 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
           _vary_like(uniques_mask, indices),
       )
 
-    # XLA `ComputeAnyGreaterThanForRowPtrs`: like XLA, stage 1 only compares
-    # the row lengths with `max_ids`; the distinct ids are not known yet.
+    # Stage 1 compares each row's length with `max_ids` to select variable- vs
+    # fixed-window deduplication.
     id_row_sizes = row_ptrs - sharding.round_up(
         _shift_right(row_ptrs), ROW_ALIGN
     )
@@ -450,15 +443,13 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         use_fixed_window, fixed_window, variable_window, row_ptrs, indices
     )
     # Row `i` of the ELL table holds the ids for shard `i`, packed at the start
-    # of the row (XLA `unique_row_sizes` and `ell_starts`). Keep all rows when
-    # `num_shards == 1` because XLA SparseCore treats 1-element `s32[1]` slices
-    # as scalars that cannot be vectorized.
+    # of the row. Keep the full `ROW_ALIGN`-padded array when `num_shards == 1`
+    # to avoid a 1-element slice.
     send_counts = (
         unique_row_sizes if num_shards == 1 else unique_row_sizes[:num_shards]
     )
     send_offsets = _exclusive_cumsum(jnp.full_like(send_counts, max_unique_ids))
-    # The fixed window packs the rows back to back, each padded to `ROW_ALIGN`
-    # (XLA `padded_row_starts_for_unique_ids`).
+    # The fixed window packs the rows back to back, each padded to `ROW_ALIGN`.
     send_offsets = jnp.where(
         use_fixed_window,
         _exclusive_cumsum(sharding.round_up(send_counts, ROW_ALIGN)),
@@ -467,8 +458,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     # Global reverse index: the rank of each lookup's distinct id among all
     # distinct ids of this device in CSR order, which is the order stage 4
     # returns the vectors in, packed without alignment gaps. Padding is
-    # `pad_value` and skipped by hardware `filter_index` in stage 5
-    # (`%calculate_global_reverse_index`).
+    # `pad_value` and skipped in stage 5.
     rev_idx = jnp.where(
         indices != self.pad_value, jnp.cumsum(uniques_mask) - 1, self.pad_value
     )
@@ -509,10 +499,10 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
   ) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Stage 1 duplicate reduction without per-row limits.
 
-    XLA `FixedWindowReduceDuplicatesWithExtendedOutput`: works on the whole
-    flat CSR buffer instead of one row at a time, so rows may be longer than
-    `max_ids_per_device` and hold more than `max_unique_ids_per_device`
-    distinct ids, as long as all of them fit `num_unique_slots`.
+    Operates on the whole flat CSR buffer instead of one row at a time, so rows
+    may be longer than `max_ids_per_device` and hold more than
+    `max_unique_ids_per_device` distinct ids, as long as all of them fit
+    `num_unique_slots`.
 
     Args:
       row_ptrs: `[rows]` CSR row ends; row `i` starts at `row_ptrs[i - 1]`
@@ -529,9 +519,8 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     num_ids = indices.shape[0]
     pad_value = self.pad_value
     is_not_pad = indices != pad_value
-    # XLA `ComputeFixedWindowUniqueMask`: an id is a row's first occurrence if
-    # it differs from its left neighbour or starts the row. A row starts at the
-    # previous row's end rounded up to `ROW_ALIGN`.
+    # An id is a row's first occurrence if it differs from its left neighbour or
+    # starts the row (previous row's end rounded up to `ROW_ALIGN`).
     row_boundaries = _mark_row_boundaries(
         sharding.round_up(row_ptrs, ROW_ALIGN), num_ids
     )
@@ -539,10 +528,9 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         (_uniques_mask_pred(indices, pad_value) | (row_boundaries != 0))
         & is_not_pad
     ).astype(jnp.int32)
-    # XLA `ComputePerRowPadding`. The cumsum of the row boundaries is the row of
-    # each position, and adding up the mask per row gives the row's distinct
-    # ids. Unlike XLA, the ids buffer is not dynamically sized, so skip the
-    # padding: after the last row, its "row" is out of range.
+    # The cumsum of the row boundaries gives each position's row index, and
+    # summing the mask per row gives each row's distinct id count. Skip padding
+    # positions whose row index after the last row would be out of range.
     partition_ids = jnp.cumsum(row_boundaries)
     unique_row_sizes = primitives.sc_scatter(
         jnp.zeros_like(row_ptrs),
@@ -559,8 +547,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     # Slot of each id: its rank among the distinct ids plus the padding of the
     # rows before it. Duplicates get the slot of their first occurrence.
     slots = jnp.cumsum(uniques_mask + num_pad_at_row_boundaries) - 1
-    # XLA asserts that the padded distinct ids fit the buffer; without an
-    # assert, the ids that do not fit are dropped.
+    # Drop any distinct ids that exceed `num_unique_slots`.
     slots = jnp.where(is_not_pad & (slots < num_unique_slots), slots, pad_value)
     send_ids = primitives.sc_scatter(
         jnp.full((num_unique_slots,), pad_value, dtype=indices.dtype),
@@ -589,14 +576,13 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
   ) -> tuple[jax.Array, base.RaggedA2ARoutingInfo]:
     """Stage 2 (All-to-All): Exchanges unique counts and ids with shard owners.
 
-    XLA `%sc_forward_pass` up to `SparseGather`: an all-to-all of the unique
-    counts, an all-to-all of the `ROW_ALIGN`-aligned receive offsets they imply,
-    and a ragged all-to-all of the unique ids. Each source's ids land at a
-    `ROW_ALIGN`-aligned offset, as `sc_sparse_gather` expects, in whole chunks
-    of `round_up(count, ROW_ALIGN)` ids, so the alignment gap after each
-    received chunk holds the sender's `pad_value` padding. Written so that it
-    compiles inside the single fused SparseCore region opened by
-    `wrap_forward`.
+    Runs an all-to-all of the unique counts, an all-to-all of the
+    `ROW_ALIGN`-aligned receive offsets they imply, and a ragged all-to-all of
+    the unique ids. Each source's ids land at a `ROW_ALIGN`-aligned offset, as
+    `sc_sparse_gather` expects, in whole chunks of `round_up(count, ROW_ALIGN)`
+    ids, so the alignment gap after each received chunk holds the sender's
+    `pad_value` padding. Written so that it compiles inside the single fused
+    SparseCore region opened by `wrap_forward`.
 
     Args:
       send_ids: `[rows, max_unique_ids]` ELL table of deduplicated ids, shard
@@ -631,25 +617,10 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       return flat_unique_ids, routing_info
 
     num_shards = send_counts.shape[0]
-    # NOTE: Unlike the XLA reference, which exchanges each scalar per-peer
-    # metadata vector via a dense `all-to-all(s32[num_shards, 8, 128])` followed
-    # by `bitcast` and `gather(flat_a2a, iota * 1024)`, we use
-    # `all_to_all_metadata_sc` (`ragged-all-to-all` of shape
-    # `s32[num_shards, METADATA_WIDTH]` + `slice` + `reshape`):
-    #   1. The SparseCore fusion pass fuses a single-use `iota * 1024` index
-    #      producer into a static `gather`, which the fusion emitter cannot
-    #      lower when the operand and output shapes differ.
-    #   2. When `num_shards % 8 != 0`, a static `gather` reads all 8 physical
-    #      lanes using unmasked `iota(4) * 1024` indices (`4096..7168`), reading
-    #      out-of-bounds memory into padding lanes `4..7` of `recv_counts` and
-    #      causing Stage 3's `SparseGather` to hang on corrupted row pointers.
-    #      `all_to_all_metadata_sc` into a zero output buffer leaves padding
-    #      lanes `4..7` as `0` (`row_size == 0`) and sends one 8-element row
-    #      per peer instead of 1024 elements.
-    # The output buffer has whole `ROW_ALIGN` granules of rows:
-    # `sc_sparse_gather` and `sparse_iota` read the row pointers derived from
-    # `recv_counts` in granules. The all-to-all writes rows `0..num_shards-1`;
-    # the padding rows stay empty (`row_size == 0`).
+    # The output buffer spans whole `ROW_ALIGN` granules of rows so
+    # `sc_sparse_gather` and `sparse_iota` read aligned row pointers. The
+    # all-to-all writes rows `0..num_shards-1`, leaving padding rows empty
+    # (`row_size == 0`).
     output_buffer1 = jnp.zeros(
         (sharding.round_up(num_shards, ROW_ALIGN), collectives.METADATA_WIDTH),
         dtype=send_counts.dtype,
@@ -660,12 +631,11 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         output=output_buffer1,
     )
     # Each source's ids start at a `ROW_ALIGN`-aligned offset, as
-    # `sc_sparse_gather` expects in stage 3 (`padded_received_unique_row_sizes`
-    # and `received_unique_ids_starts`); `recv_counts` stay the raw unique
+    # `sc_sparse_gather` expects in stage 3; `recv_counts` stay the raw unique
     # counts.
     recv_offsets = _exclusive_cumsum(sharding.round_up(recv_counts, ROW_ALIGN))
 
-    # Distinct output buffer so XLA does not CSE metadata all-to-alls.
+    # Distinct output buffer for this metadata all-to-all.
     output_buffer2 = jnp.full(
         (num_shards, collectives.METADATA_WIDTH), 2, dtype=send_offsets.dtype
     )
@@ -675,11 +645,8 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         output=output_buffer2,
     )
 
-    # Where each shard writes the vectors it returns in stage 4: the vectors
-    # land packed in row order, so row `i` starts at the sum of the previous
-    # rows' unique counts (XLA `unique_vectors_starts`, exchanged into
-    # `received_offsets2`).
-    # Distinct output buffer so XLA does not CSE metadata all-to-alls.
+    # Destination offsets for returned vectors in stage 4: vectors land packed
+    # in row order, so row `i` starts at the sum of prior rows' unique counts.
     output_buffer3 = jnp.full(
         (num_shards, collectives.METADATA_WIDTH), 3, dtype=send_offsets.dtype
     )
@@ -690,15 +657,13 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     )
 
     # `send_ids` is stage 1's `[rows, max_unique_ids]` ELL table, so shard `i`'s
-    # `send_ids` is stage 1's `[rows, max_unique_ids]` ELL table, so shard `i`'s
     # ids start at `send_offsets[i]` once flattened to 1D (`i * max_unique_ids`,
     # or the packed fixed-window row start), followed by `pad_value` up to the
     # row end. Sending whole `ROW_ALIGN` chunks keeps every offset and count a
     # multiple of `ROW_ALIGN`, as `ragged_a2a_ids_sc` requires.
     _, max_unique_ids = send_ids.shape
-    # Room for `max_unique_ids` ids from each shard
-    # (XLA `kMaxUniqueTokenCount`). Slots not written by the all-to-all stay
-    # `pad_value`.
+    # Capacity for up to `max_unique_ids` ids from each shard; slots not
+    # written by the all-to-all stay `pad_value`.
     num_local_elements = num_shards * max_unique_ids
     received_ids = collectives.ragged_a2a_ids_sc(
         jnp.reshape(send_ids, (-1,)),
@@ -731,8 +696,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     """Stage 3: Local SparseCore sparse gather on the shard owner.
 
     Stage 2 hands back a genuine CSR layout, so the gather is a single
-    `SparseGather` over the row pointers (XLA `gathered_vectors`). Its output
-    is packed row by row.
+    `SparseGather` over the row pointers, producing a row-packed output.
 
     Args:
       table: Local embedding table shard of shape `[rows, dim]`.
@@ -753,14 +717,12 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     recv_offsets = base.require(routing_info, "recv_offsets")
     recv_counts = base.require(routing_info, "recv_counts")
     # Each chunk starts at an aligned offset, so its row pointer (the END of its
-    # real data) is that start plus its count (XLA
-    # `received_unique_row_pointers`).
+    # real data) is that start plus its count.
     row_ptrs = recv_offsets + recv_counts
     if row_ptrs.shape[0] % ROW_ALIGN:
       # `sc_sparse_gather` reads row pointers in whole `ROW_ALIGN`-word
-      # granules. `scatter_ids` pads them when sharded; unsharded, they are
-      # the host `row_ptrs`, which must be padded on the host (like V1's
-      # `GetRowPointersSizePerBucket`).
+      # granules. `scatter_ids` pads them when sharded; unsharded, host
+      # `row_ptrs` must already be padded to a multiple of `ROW_ALIGN`.
       raise ValueError(
           f"row_ptrs must have a multiple of {ROW_ALIGN} entries, got"
           f" {row_ptrs.shape[0]}; pad them on the host with empty rows ending"
@@ -778,11 +740,8 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       )
 
     def fixed_window(received_ids: jax.Array) -> jax.Array:
-      # XLA `FixedWindowGatherEmbeddingVectors`: `sc_sparse_gather` packs its
-      # output without the alignment gaps, so pack the received ids the same
-      # way (XLA `RemovePadValues`) and gather them. Unlike XLA, which
-      # scatter-adds into zeros and cuts the result at its dynamic size, the
-      # ids overwrite a `pad_value` buffer, whose unused slots the gather skips.
+      # Pack the received ids without alignment gaps into a `pad_value`-filled
+      # buffer and gather them; unused tail slots are skipped via `pad_value`.
       is_not_pad, dense_rank = _is_not_pad_and_dense_rank(
           row_ptrs, received_ids.shape[0]
       )
@@ -812,10 +771,8 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
   ) -> jax.Array:
     """Stage 4 (All-to-All): Routes gathered vectors back to origin devices.
 
-    XLA `%sc_forward_pass` after `SparseGather`: `sc_sparse_gather` packs its
-    output, so each shard's vectors are sent from their packed start
-    (`gathered_vectors_starts`) and land packed in row order on the origin
-    device (`unique_vectors`).
+    `sc_sparse_gather` packs its output, so each shard's vectors are sent from
+    their packed start offset and land packed in row order on the origin device.
 
     Args:
       gathered_vectors: Stage 3 output, packed row-by-row.
@@ -880,11 +837,9 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       table_dtype: jax.typing.DTypeLike | None = None,
   ) -> jax.Array:
     """Stage 5: Sorts by sample id, gathers by `rev_idx`, scales and pools."""
-    # XLA `%sc_forward_pass` (Stage 5): `sort(sample_ids, global_reverse_index,
-    # gains)` -> `gather(unique_vectors)` -> `multiply(gains)` -> sorted
-    # `scatter(add)` into the activations. Padding (`pad_value`) sorts last
-    # and is skipped in hardware via `gather_config.filter_index` and
-    # `scatter_config.filter_index`.
+    # Sort `(segment_ids, rev_idx, gains)` by sample id, gather unique vectors,
+    # scale by `gains`, and scatter-add into `init_buf`. Padding (`pad_value`)
+    # sorts last and is skipped by `sc_gather` / `sc_scatter`.
     del table_dtype
     self._check_combiner(combiner)
     assert self.local_batch_size is not None
@@ -925,15 +880,11 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
   ) -> jax.Array:
     """Backward Stage 5: Reduces the scaled gradients per distinct id."""
-    # The transpose of `reduce_vectors`, following `%sc_local_reduction_comp`
-    # in the XLA MegaCore local reduction reference:
-    # `sort(global_reverse_index, sample_ids, gains)` -> `gather(gradients,
-    # sorted_sample_ids)` -> `multiply(gains)` -> sorted `scatter(add)` by the
-    # global reverse index into the compact unique layout the forward pass
-    # returns vectors in (`unique_vectors_starts`), i.e. row `i` starts at the
-    # sum of the previous rows' unique counts. Padding (`pad_value`) sorts
-    # last and is skipped in hardware via `gather_config.filter_index` and
-    # `scatter_config.filter_index`.
+    # Transpose of `reduce_vectors`: sort `(rev_idx, segment_ids, gains)` by
+    # global reverse index, gather upstream gradients, scale by `gains`, and
+    # scatter-add into the compact unique layout (row `i` starts at the sum of
+    # previous rows' unique counts). Padding (`pad_value`) sorts last and is
+    # skipped by `sc_gather` / `sc_scatter`.
     self._check_combiner(combiner)
     _, _, segment_ids, gains = self._unpack_csr(inputs.indices)
     num_shards = base.require(context, "send_counts").shape[0]
@@ -1020,8 +971,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       return _vary_like(sparse_iota, row_ptrs)
 
     def fixed_window(row_ptrs: jax.Array) -> jax.Array:
-      # XLA `FixedWindowSparseIota`: the rank of each slot among the slots that
-      # are not alignment padding, `pad_value` at the padding.
+      # Rank of each non-padding slot in the CSR buffer, `pad_value` at padding.
       is_not_pad, dense_rank = _is_not_pad_and_dense_rank(
           row_ptrs, num_received
       )

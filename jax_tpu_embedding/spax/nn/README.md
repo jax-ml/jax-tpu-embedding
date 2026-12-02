@@ -74,7 +74,7 @@ The `nn/strategy/` package provides five built-in strategies:
 | `DenseLookupStrategy` ([`strategy/dense.py`](strategy/dense.py)) | `jax.Array` of shape `[batch_size, valency]` (multivalent) or `[batch_size]` (univalent 1D) | Local (`mesh=None`) and SPMD sharded (`mesh` + `sharding`) | `SUM`, `MEAN`, `SQRTN` | Yes (and `jax.grad` on single device) | Default strategy (`strategy=None`) for fixed-valency dense ID tensors |
 | `RaggedLookupStrategy` ([`strategy/ragged.py`](strategy/ragged.py)) | `(values, row_splits)` (normalized to `(values, row_lengths)` in `prepare_forward` / `prepare_backward`) | Local (`mesh=None`) and SPMD sharded (`mesh` + `sharding`) | `SUM`, `MEAN`, `SQRTN` | Yes | Variable-length multivalent features represented with ragged `row_splits` |
 | `DedupedCsrLookupStrategy` ([`strategy/csr.py`](strategy/csr.py)) | `(row_ptrs, indices, segment_ids, gains)` | SPMD sharded (`num_shards > 1`) | `SUM` only (fold `MEAN`/`SQRTN` into `gains` during CSR preprocessing) | Yes | Sharded training with host CSR bucketing and SparseCore hardware ID deduplication (`sparse_map_row`) |
-| `ServingLookupStrategy` ([`strategy/serving.py`](strategy/serving.py)) | `gather_ids` (1D) or `(gather_ids[, scatter_ids][, gains][, row_lengths])` (pass `scatter_ids=None` for CSR row input) | Local / replicated (`mesh=None`, forward-only) | `SUM`, `MEAN`, `SQRTN` (normalized on TensorCore in `post_forward`) | No (`NotImplementedError`) | Low-latency inference with optional tail padding (`pad_value`, `PadMode`) and OOB handling (`OobPolicy`) |
+| `ServingLookupStrategy` ([`strategy/serving.py`](strategy/serving.py)) | `gather_ids` (1D) or `(gather_ids[, scatter_ids][, gains][, row_lengths][, row_splits])` (pass `scatter_ids=None` for CSR row input) | Local / replicated (`mesh=None`, forward-only) | `SUM`, `MEAN`, `SQRTN` | No (`NotImplementedError`) | Low-latency inference with optional tail padding (`pad_value`, `PadMode`) and OOB handling (`OobPolicy`) |
 | `PallasServingLookupStrategy` ([`strategy/pallas_serving.py`](strategy/pallas_serving.py)) | `gather_ids` (1D) or `(gather_ids, None[, gains][, row_lengths][, row_splits])` | Local / replicated (`mesh=None`, forward-only) | `SUM`, `MEAN`, `SQRTN` | No (`NotImplementedError`) | Fused SparseCore Pallas CSR/univalent serving lookup without intermediate HBM round-trips; mixable per table with `ServingLookupStrategy` |
 
 ### 1\. Default Dense Strategy (`DenseLookupStrategy`)
@@ -178,10 +178,8 @@ shard into CSR format `(row_ptrs, indices, segment_ids, gains)`.
 > IMPORTANT: Compile sharded lookups and updates (`DenseLookupStrategy`,
 > `RaggedLookupStrategy`, and `DedupedCsrLookupStrategy`) with both
 > `xla_tpu_sc_enable_collectives_in_tpu_embedding` and
-> `xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer` set, e.g.
-> `jax.jit(..., compiler_options={...: True, ...: True})`. They do not serialize
-> their ragged all-to-alls against each other or against the backward sort, and
-> rely on the second flag to keep them from racing on SparseCore shared memory.
+> `xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer` enabled,
+> e.g. `jax.jit(..., compiler_options={...: True, ...: True})`.
 
 ```python
 csr_strategy = nn.strategy.DedupedCsrLookupStrategy(
@@ -216,9 +214,9 @@ new_table, new_opt_state = nn.apply_and_update(
 
 Use `nn.strategy.ServingLookupStrategy` (or `nn.lookup_serving`) for local or
 replicated inference workloads. Pooled lookups accept either COO `scatter_ids`
-or CSR `row_lengths` (with `scatter_ids=None`, expanding `row_lengths` into
-sorted `scatter_ids` on TensorCore and defaulting `batch_size` to
-`row_lengths.shape[0]`):
+or CSR `row_lengths` / `row_splits` (with `scatter_ids=None`, expanding
+`row_lengths` or `row_splits` into sorted `scatter_ids` on SparseCore and
+defaulting `batch_size` to the number of rows):
 
 ```python
 serving_strategy = nn.strategy.ServingLookupStrategy(
@@ -327,9 +325,12 @@ defined in [`strategy/base.py`](strategy/base.py):
     the SparseCore pipeline, and passed as `inputs` to Stages 1, 5, 5\*, and
     `post_forward`.
     *   `indices: RawInputs` (`jax.Array | tuple[jax.Array, ...]`) — normalized
-        lookup arrays. All tuple elements must be `jax.Array`s (if your strategy
-        has optional array inputs, encode optionality via tuple length, e.g.
-        `(ids,)` vs. `(ids, gains)`, rather than inserting `None` elements).
+        lookup arrays. All tuple elements should be `jax.Array`s (for custom
+        strategies with optional inputs, encode optionality via tuple length,
+        e.g. `(ids,)` vs. `(ids, gains)`, rather than inserting `None`
+        elements; `ServingLookupStrategy` and `PallasServingLookupStrategy` are
+        the only built-in strategies that accept positional `None` placeholders,
+        such as `scatter_ids=None` for CSR serving).
     *   `segment_ids: jax.Array | None` — `[N]` mapping from each lookup to its
         output batch row `[0, batch_size)` (or `None` when not needed, such as
         1D dense, CSR, or serving).
@@ -495,8 +496,8 @@ class WeightedDenseLookupStrategy(nn.strategy.DenseLookupStrategy):
     segment_ids = nn.strategy.require(inputs, "segment_ids")
     valency = segment_ids.shape[0] // max(grad_output.shape[0], 1)
     scale = nn.get_combiner_scale(combiner, valency)
-    # Gather directly from the unscaled `grad_output` parameter before scaling
-    # so XLA SparseCore does not fuse an elementwise producer into `sc_gather`.
+    # Gather directly from `grad_output`, then apply per-lookup weights and
+    # combiner scaling.
     grad_vectors = primitives.sc_gather(grad_output, segment_ids)
 
     gains = nn.strategy.require(context, "gains").astype(grad_vectors.dtype)

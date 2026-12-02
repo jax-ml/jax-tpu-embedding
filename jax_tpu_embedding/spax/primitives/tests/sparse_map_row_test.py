@@ -325,7 +325,7 @@ class SparseMapRowTest(absltest.TestCase):
     np.testing.assert_array_equal(res_reduced_ids, expected_reduced_ids)
 
   def test_sparse_map_row_local_gradient_reduction(self):
-    """Tests reduce duplicates using sparse_map_row."""
+    """Tests local gradient reduction using sparse_map_row."""
     row_ptrs, indices, sample_ids = self._get_dummy_padded_csr(dtype=jnp.int32)
     key = jax.random.PRNGKey(0)
     key1, unused_key2 = jax.random.split(key)
@@ -370,8 +370,6 @@ class SparseMapRowTest(absltest.TestCase):
           mode="add",
       )
 
-      # Can't return reduced_ids_2d instead of local_ids for now as reshape
-      # will fail. Also return the 2D outputs alongside.
       return local_ids, reduced_gradient_vectors
 
     # Simulated reverse index mask for testing.

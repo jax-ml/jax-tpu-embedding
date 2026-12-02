@@ -15,12 +15,9 @@ load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_strict_test
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 load("//third_party/bazel/python:pytype.bzl", "py_binary", "py_library")
 
-# Sharded lookups run ragged-all-to-all inside the SparseCore region, which the
-# compiler lowers only when collectives in tpu_embedding are enabled.
+# XLA flags required for sharded SparseCore collectives.
 SC_COLLECTIVES_ARGS = [
     "--xla_tpu_sc_enable_collectives_in_tpu_embedding=true",
-    # Keep ragged all-to-alls from racing with SparseCore tile tasks on their
-    # Spmem bounce buffer.
     "--xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer=true",
 ]
 

@@ -17,7 +17,7 @@ Architecture Overview
 ---------------------
 `sc_pallas_lookup` fuses one or more univalent (1-D gather) and multivalent CSR
 (`row_splits`) embedding lookups across `float32` and `bfloat16` tables into a
-single SparseCore Pallas kernel (`OFFLOAD_KERNEL` on `DEVICE_TYPE_SPARSECORE`):
+single SparseCore Pallas kernel:
 
 1. **Memory Hierarchy (`pltpu.VMEM` == per-tile `TileSPMEM`)**:
    Under `plsc.VectorSubcoreMesh` (`CoreType.SC_VECTOR_SUBCORE`), Pallas maps
@@ -60,9 +60,9 @@ single SparseCore Pallas kernel (`OFFLOAD_KERNEL` on `DEVICE_TYPE_SPARSECORE`):
      `dim % 128 == 0`, `vocab_size % 2 == 0`): Because 2-D TC-tiled `bfloat16`
      packs even/odd row pairs `(2*k, 2*k+1)` into 32-bit words, the kernel
      bitcasts `table_ref` to `uint32[vocab // 2, dim]`, gathers row pairs at
-     `safe_gids >> 1` (clamping invalid lanes to row 0 because 2-D TC indirect
-     DMA lacks hardware `offset_filter`), and selects the even or odd 16-bit
-     half via `row_parity = safe_gids & 1`.
+     `safe_gids >> 1` (clamping invalid lanes to row 0 because 2-D TC-tiled
+     gathers do not use `ignored_value` filtering), and selects the even or odd
+     16-bit half via `row_parity = safe_gids & 1`.
 """
 
 from collections.abc import Iterator, Sequence
@@ -712,7 +712,7 @@ def _sc_pallas_lookup_tpu(
           gids = jnp.clip(gids, 0, vocab_size - 1)
         row_parity = None
         if use_tc_tiling_on_sc:
-          # 2-D TC-tiled indirect DMA lacks `offset_filter`; clamp to 0.
+          # Clamp invalid lanes to row 0 for 2-D TC-tiled gathers.
           safe_gids = jnp.where(valid, gids, 0)
           if is_bf16:
             gids_vmem[...] = safe_gids >> 1

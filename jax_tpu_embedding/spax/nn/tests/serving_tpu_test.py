@@ -15,8 +15,8 @@
 
 Covers multivalent COO and CSR lookups, univalent gathers, float32 and bfloat16
 tables, combiners (`sum`, `mean`, `sqrtn`), per-ID gains, tail padding,
-HBM-sized activation buffers requiring sorted-index scatter, and fused
-multi-table PyTree execution in a single SparseCore computation.
+large HBM activation buffers, and fused multi-table PyTree execution in a
+single SparseCore computation.
 """
 
 from typing import override
@@ -42,6 +42,16 @@ def _tolerance(dtype: jax.typing.DTypeLike) -> tuple[float, float]:
   if jnp.dtype(dtype) == jnp.bfloat16:
     return 2e-2, 2e-2
   return 1e-5, 1e-6
+
+
+def _entry_sparsecore_offloads(hlo_text: str) -> list[str]:
+  """Returns SparseCore offload lines in the HLO ENTRY computation."""
+  entry = hlo_text.split("\nENTRY ", maxsplit=1)[1].split("\n}", maxsplit=1)[0]
+  return [
+      line
+      for line in entry.splitlines()
+      if 'async_execution_thread="sparsecore"' in line
+  ]
 
 
 class ServingTpuTest(parameterized.TestCase):
@@ -271,8 +281,7 @@ class ServingTpuTest(parameterized.TestCase):
     )
 
   def test_hbm_sorted_scatter_large_activation_buffer(self):
-    # 32768 x 128 x 4 bytes = 16 MiB, exceeding per-SparseCore scratchpad so
-    # XLA must lower the activation accumulation via HBM sorted-index scatter.
+    # Large activation buffer (32768 x 128 float32 = 16 MiB) residing in HBM.
     config = serving_fixtures.ServingTableConfig(
         name="hbm_scatter",
         vocab_size=1024,
@@ -407,8 +416,8 @@ class ServingTpuTest(parameterized.TestCase):
     compiled_text = (
         jitted.lower(tables, gather_ids, scatter_ids, gains).compile().as_text()
     )
-    self.assertIn('async_execution_thread="sparsecore"', compiled_text)
-    self.assertEqual(compiled_text.count("OFFLOAD_EMBEDDING"), 1)
+    assert compiled_text is not None
+    self.assertLen(_entry_sparsecore_offloads(compiled_text), 1)
 
   def test_fused_region_contains_single_sparsecore_call(self):
     config = serving_fixtures.ServingTableConfig(
@@ -441,8 +450,8 @@ class ServingTpuTest(parameterized.TestCase):
     self.assertIn("indices_are_sorted=true", hlo_text)
 
     compiled_text = lowered.compile().as_text()
-    self.assertIn('async_execution_thread="sparsecore"', compiled_text)
-    self.assertEqual(compiled_text.count("OFFLOAD_EMBEDDING"), 1)
+    assert compiled_text is not None
+    self.assertLen(_entry_sparsecore_offloads(compiled_text), 1)
 
 
 if __name__ == "__main__":

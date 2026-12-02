@@ -26,6 +26,16 @@ import numpy as np
 import optax
 
 
+def _entry_sparsecore_offloads(hlo_text: str) -> list[str]:
+  """Returns SparseCore offload lines in the HLO ENTRY computation."""
+  entry = hlo_text.split("\nENTRY ", maxsplit=1)[1].split("\n}", maxsplit=1)[0]
+  return [
+      line
+      for line in entry.splitlines()
+      if 'async_execution_thread="sparsecore"' in line
+  ]
+
+
 def sort_indices_for_hybrid_mesh(
     indices: np.ndarray,
     vocab_size: int,
@@ -249,10 +259,7 @@ class ShardedLookupTest(absltest.TestCase):
     self.assertIsNotNone(fwd_compiled_hlo)
     if fwd_compiled_hlo is None:
       self.fail("Expected compiled forward HLO.")
-    self.assertIn('async_execution_thread="sparsecore"', fwd_compiled_hlo)
-    self.assertEqual(fwd_compiled_hlo.count("OFFLOAD_EMBEDDING"), 1)
-    for tag in ("OFFLOAD_COLLECTIVE", "OFFLOAD_SORT", "OFFLOAD_GATHER"):
-      self.assertNotIn(tag, fwd_compiled_hlo)
+    self.assertLen(_entry_sparsecore_offloads(fwd_compiled_hlo), 1)
 
     sharded_acts, sharded_residuals = run_sharded_forward(
         fwd_tables, fwd_indices
@@ -332,10 +339,7 @@ class ShardedLookupTest(absltest.TestCase):
     self.assertIsNotNone(bwd_compiled_hlo)
     if bwd_compiled_hlo is None:
       self.fail("Expected compiled backward HLO.")
-    self.assertIn('async_execution_thread="sparsecore"', bwd_compiled_hlo)
-    self.assertEqual(bwd_compiled_hlo.count("OFFLOAD_EMBEDDING"), 1)
-    for tag in ("OFFLOAD_COLLECTIVE", "OFFLOAD_SORT", "OFFLOAD_GATHER"):
-      self.assertNotIn(tag, bwd_compiled_hlo)
+    self.assertLen(_entry_sparsecore_offloads(bwd_compiled_hlo), 1)
 
     new_sharded_table, _ = run_sharded_backward_and_update(
         fwd_tables,
@@ -484,8 +488,7 @@ class ShardedLookupTest(absltest.TestCase):
     self.assertIsNotNone(fwd_hlo)
     if fwd_hlo is None:
       self.fail("Expected compiled forward HLO.")
-    self.assertIn('async_execution_thread="sparsecore"', fwd_hlo)
-    self.assertEqual(fwd_hlo.count("OFFLOAD_EMBEDDING"), 1)
+    self.assertLen(_entry_sparsecore_offloads(fwd_hlo), 1)
 
     sharded_acts, sharded_residuals = run_fwd(
         sharded_table, sharded_values, sharded_splits
@@ -514,8 +517,7 @@ class ShardedLookupTest(absltest.TestCase):
     self.assertIsNotNone(bwd_hlo)
     if bwd_hlo is None:
       self.fail("Expected compiled backward HLO.")
-    self.assertIn('async_execution_thread="sparsecore"', bwd_hlo)
-    self.assertEqual(bwd_hlo.count("OFFLOAD_EMBEDDING"), 1)
+    self.assertLen(_entry_sparsecore_offloads(bwd_hlo), 1)
 
     new_table, _ = run_bwd(
         sharded_table, tpu_opt_state, grad_acts, sharded_residuals

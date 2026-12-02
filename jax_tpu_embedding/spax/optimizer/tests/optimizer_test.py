@@ -193,7 +193,7 @@ class OptimizerTest(parameterized.TestCase):
       beta_b: float,
       mlr_flag: bool,
   ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Reference FTRL calculation from jax_tpu_embedding (SparseCore V1)."""
+    """Reference FTRL calculation matching `jax_tpu_embedding.sparsecore`."""
     two = jnp.array(2.0, dtype=jnp.float32)
     zero = jnp.array(0.0, dtype=jnp.float32)
 

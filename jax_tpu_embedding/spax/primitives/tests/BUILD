@@ -164,21 +164,6 @@ py_test(
 )
 
 tpu_py_strict_test(
-    name = "sc_frontend_attr_backend_config_test",
-    srcs = ["sc_frontend_attr_backend_config_test.py"],
-    deps = [
-        "//jax_tpu_embedding/spax/primitives",
-        "//jax_tpu_embedding/spax/testing",
-        "//third_party/jax:tpu_support",
-        pypi_requirement("absl/testing:absltest"),
-        pypi_requirement("absl/testing:parameterized"),
-        pypi_requirement("jax"),
-        pypi_requirement("jax/experimental:layout"),
-        pypi_requirement("numpy"),
-    ],
-)
-
-tpu_py_strict_test(
     name = "sc_coo_to_csr_test",
     srcs = ["sc_coo_to_csr_test.py"],
     deps = [

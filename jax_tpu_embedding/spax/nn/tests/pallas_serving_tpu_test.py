@@ -16,7 +16,7 @@
 Covers single-table float32 and bfloat16 univalent/CSR lookups with combiners,
 gains, and padding, multi-table PyTree lookups, and per-table mixing of
 `ServingLookupStrategy` and `PallasServingLookupStrategy` within a single
-SparseCore `OFFLOAD_EMBEDDING` program.
+SparseCore computation.
 """
 
 from typing import override
@@ -249,9 +249,17 @@ class PallasServingTpuTest(parameterized.TestCase):
     lowered = jitted.lower(tables, gather_ids, gains, splits)
     compiled = lowered.compile()
     compiled_text = compiled.as_text()
+    assert compiled_text is not None
 
-    self.assertIn('async_execution_thread="sparsecore"', compiled_text)
-    self.assertEqual(compiled_text.count("OFFLOAD_EMBEDDING"), 1)
+    entry_hlo = compiled_text.split("\nENTRY ", maxsplit=1)[1].split(
+        "\n}", maxsplit=1
+    )[0]
+    sc_offloads = [
+        line
+        for line in entry_hlo.splitlines()
+        if 'async_execution_thread="sparsecore"' in line
+    ]
+    self.assertLen(sc_offloads, 1)
     self.assertIn("tpu_custom_call", compiled_text)
 
     activations = compiled(tables, gather_ids, gains, splits)
