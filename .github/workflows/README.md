@@ -16,7 +16,10 @@ See the GitHub documentation for more information on GitHub Actions in general.
     MUST include the security guard:
 
     ```yaml
-    if: github.event.repository.fork == false && github.repository_owner == 'jax-ml'
+    if: >-
+      github.event.repository.fork == false &&
+      github.repository_owner == 'jax-ml' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     ```
 
     Fork PRs do not execute TPU tests automatically. When testing an external
