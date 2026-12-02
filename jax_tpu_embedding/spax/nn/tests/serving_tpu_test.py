@@ -44,25 +44,12 @@ def _tolerance(dtype: jax.typing.DTypeLike) -> tuple[float, float]:
   return 1e-5, 1e-6
 
 
-def _entry_sparsecore_offloads(hlo_text: str) -> list[str]:
-  """Returns SparseCore offload lines in the HLO ENTRY computation."""
-  entry = hlo_text.split("\nENTRY ", maxsplit=1)[1].split("\n}", maxsplit=1)[0]
-  return [
-      line
-      for line in entry.splitlines()
-      if 'async_execution_thread="sparsecore"' in line
-  ]
-
-
 class ServingTpuTest(parameterized.TestCase):
 
   @override
   def setUp(self):
     super().setUp()
-    if not (
-        jax.devices()[0].device_kind == "TPU v5"
-        or _JTU.is_device_tpu_at_least(6)
-    ):
+    if not _JTU.has_sparsecore():
       self.skipTest("Does not have a SparseCore present.")
     self.mesh = Mesh(np.array(jax.devices()[:1]), axis_names=("i",))
     self.replicated = NamedSharding(self.mesh, P())
@@ -416,8 +403,10 @@ class ServingTpuTest(parameterized.TestCase):
     compiled_text = (
         jitted.lower(tables, gather_ids, scatter_ids, gains).compile().as_text()
     )
-    assert compiled_text is not None
-    self.assertLen(_entry_sparsecore_offloads(compiled_text), 1)
+    self.assertIsNotNone(compiled_text)
+    if compiled_text is None:
+      self.fail("Compiled executable has no HLO text.")
+    self.assertLen(_JTU.entry_sparsecore_offloads(compiled_text), 1)
 
   def test_fused_region_contains_single_sparsecore_call(self):
     config = serving_fixtures.ServingTableConfig(
@@ -450,8 +439,10 @@ class ServingTpuTest(parameterized.TestCase):
     self.assertIn("indices_are_sorted=true", hlo_text)
 
     compiled_text = lowered.compile().as_text()
-    assert compiled_text is not None
-    self.assertLen(_entry_sparsecore_offloads(compiled_text), 1)
+    self.assertIsNotNone(compiled_text)
+    if compiled_text is None:
+      self.fail("Compiled executable has no HLO text.")
+    self.assertLen(_JTU.entry_sparsecore_offloads(compiled_text), 1)
 
 
 if __name__ == "__main__":

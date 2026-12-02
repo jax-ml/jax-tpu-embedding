@@ -13,13 +13,13 @@
 # limitations under the License.
 """Tracks whether tracing is happening inside a fused SparseCore region.
 
-Some strategies fuse their entire forward pipeline into a single SparseCore
-computation by wrapping it in one `xla_metadata_call`. Helpers that are shared
-with non-fusing strategies (for example the collectives in `collectives.py`)
-still have to wrap themselves individually so that they land on SparseCore, but
-must *not* do so when they are already inside such a region: nesting an
-`xla_metadata_call` inside another one splits the fused region into separate
-non-inlineable calls, which is exactly what the fusion is trying to avoid.
+`nn/core.py` wraps single- and multi-table pipelines in one
+`xla_metadata_call(compute_type="tpu_embedding", inlineable="false")` region.
+Standalone strategy wrappers (`wrap_forward`, `wrap_backward`) and shared
+helpers (such as `collectives.ragged_a2a_sc`) still wrap themselves when
+invoked directly, but must *not* do so when already inside an enclosing region:
+nesting an `xla_metadata_call` inside another one splits the fused region into
+separate non-inlineable calls.
 
 This module holds the trace-time flag those helpers consult.
 """

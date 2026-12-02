@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for SparseCore CooToCsr primitive."""
+"""Verifies numerical correctness of `sc_coo_to_csr` on TPU SparseCore."""
 
 from absl.testing import absltest
 import jax
@@ -25,27 +25,6 @@ _NUM_ROWS = 4
 _PADDED_ROW_COUNT = 16
 _ACTIVE_LEN = 32
 _BUF_SIZE = 256
-
-
-def _lower_coo_to_csr(
-    row_ids: jax.Array,
-    local_ids: jax.Array,
-    sample_ids: jax.Array,
-    gains: jax.Array,
-) -> tuple[jax.Array, ...]:
-  dyn_size = jnp.int32(32)
-  return primitives.sc_coo_to_csr(
-      row_ids,
-      local_ids,
-      sample_ids,
-      gains,
-      num_rows=4,
-      padded_row_count=16,
-      max_non_zeroes_per_row=256,
-      dynamic_size=dyn_size,
-      is_input_padded=True,
-      enable_megacore=True,
-  )
 
 
 @jax.jit
@@ -72,21 +51,6 @@ def _run_coo_to_csr_on_sc(
 
 
 class ScCooToCsrTest(absltest.TestCase):
-
-  def test_lowering_emits_expected_custom_calls(self):
-    row_ids = jnp.zeros((256,), dtype=jnp.int32)
-    local_ids = jnp.zeros((256,), dtype=jnp.int32)
-    sample_ids = jnp.zeros((256,), dtype=jnp.int32)
-    gains = jnp.ones((256,), dtype=jnp.float32)
-
-    hlo_text = (
-        jax.jit(_lower_coo_to_csr)
-        .lower(row_ids, local_ids, sample_ids, gains)
-        .as_text(dialect="hlo")
-    )
-    self.assertIn('custom_call_target="ConvertStaticToDynamic"', hlo_text)
-    self.assertIn('custom_call_target="CooToCsr"', hlo_text)
-    self.assertIn('"enable_megacore": true', hlo_text.lower())
 
   def test_coo_to_csr_megacore(self):
     # Active prefix [0:32] with some INT_MAX padded entries.

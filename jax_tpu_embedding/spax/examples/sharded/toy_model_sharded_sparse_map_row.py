@@ -14,6 +14,7 @@
 """Sharded CSR table toy model for SPAX using sparse_map_row."""
 
 from absl import app
+from absl import logging
 import jax
 from jax.experimental import layout
 import jax.numpy as jnp
@@ -262,7 +263,6 @@ def main(argv):
   def train_step(
       embedding_table,
       opt_state,
-      key,
       row_ptrs,
       indices,
       segment_ids,
@@ -285,22 +285,21 @@ def main(argv):
         residuals,
     )
 
-    return new_table, new_opt_state, loss, key
+    return new_table, new_opt_state, loss
 
-  print(f"Starting {num_steps} training steps...")
+  logging.info("Starting %d training steps...", num_steps)
 
   for step in range(num_steps):
-    embedding_table, opt_state, loss_val, k_indices = train_step(
+    embedding_table, opt_state, loss_val = train_step(
         embedding_table,
         opt_state,
-        k_indices,
         row_ptrs,
         indices,
         segment_ids,
         gains,
     )
     if step % 10 == 0:
-      print(f"Step {step}: Loss = {loss_val:.6f}")
+      logging.info("Step %d: Loss = %.6f", step, float(loss_val))
 
 
 if __name__ == "__main__":

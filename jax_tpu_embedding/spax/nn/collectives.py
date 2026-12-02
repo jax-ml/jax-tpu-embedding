@@ -125,8 +125,8 @@ def all_to_all_metadata_sc(
     output: Optional `[num_rows, METADATA_WIDTH]` output buffer, with `num_rows
       >= num_devices`. Rows `num_devices..num_rows-1` keep their initial values.
       Defaults to zeros with `num_rows == num_devices`. Callers issuing several
-      metadata all-to-alls in one fused SparseCore region pass distinct buffers
-      so XLA does not CSE them.
+      metadata all-to-alls in one fused SparseCore region should pass a distinct
+      output buffer for each call.
 
   Returns:
     The coordinated 1D metadata array of shape `[num_rows]`.

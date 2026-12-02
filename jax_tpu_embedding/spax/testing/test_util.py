@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Test utilities for Spax."""
+"""Test utilities for SPAX."""
 
 import math
 import re
@@ -49,6 +49,26 @@ def is_device_tpu_at_least(version: int) -> bool:
     return get_tpu_version() >= version
   except ValueError:
     return False
+
+
+def has_sparsecore() -> bool:
+  """Return True if the first available device is a TPU with SparseCore."""
+  if device_under_test() != "tpu":
+    return False
+  return jax.devices()[0].device_kind == "TPU v5" or is_device_tpu_at_least(6)
+
+
+def entry_sparsecore_offloads(hlo_text: str) -> list[str]:
+  """Return SparseCore offload lines in the HLO ENTRY computation."""
+  parts = hlo_text.split("\nENTRY ", maxsplit=1)
+  if len(parts) < 2:
+    raise ValueError("HLO text does not contain an ENTRY computation.")
+  entry = parts[1].split("\n}", maxsplit=1)[0]
+  return [
+      line
+      for line in entry.splitlines()
+      if 'async_execution_thread="sparsecore"' in line
+  ]
 
 
 def create_mesh(

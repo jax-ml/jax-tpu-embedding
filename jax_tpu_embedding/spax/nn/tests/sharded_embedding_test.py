@@ -11,10 +11,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for sharded embedding lookup API."""
+"""Verifies sharded dense and ragged embedding lookups and updates on TPU."""
 
 import math
-from typing import Sequence
+from typing import Sequence, override
 
 from absl.testing import absltest
 import jax
@@ -22,18 +22,14 @@ from jax.experimental import layout
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import nn
 from jax_tpu_embedding.spax import optimizer
+from jax_tpu_embedding.spax import testing
 import numpy as np
 import optax
 
-
-def _entry_sparsecore_offloads(hlo_text: str) -> list[str]:
-  """Returns SparseCore offload lines in the HLO ENTRY computation."""
-  entry = hlo_text.split("\nENTRY ", maxsplit=1)[1].split("\n}", maxsplit=1)[0]
-  return [
-      line
-      for line in entry.splitlines()
-      if 'async_execution_thread="sparsecore"' in line
-  ]
+_COMPILER_OPTIONS = {
+    "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
+    "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": True,
+}
 
 
 def sort_indices_for_hybrid_mesh(
@@ -66,6 +62,12 @@ def sort_indices_for_hybrid_mesh(
 
 
 class ShardedLookupTest(absltest.TestCase):
+
+  @override
+  def setUp(self):
+    super().setUp()
+    if not testing.test_util.has_sparsecore():
+      self.skipTest("Does not have a SparseCore present.")
 
   def _run_lookup_test(
       self,
@@ -163,9 +165,10 @@ class ShardedLookupTest(absltest.TestCase):
     )
 
     # 3. Sharded Lookup on TPU Mesh
-    assert (
-        len(jax.devices()) >= num_devices
-    ), f"Need at least {num_devices} devices, got {len(jax.devices())}"
+    if len(jax.devices()) < num_devices:
+      self.skipTest(
+          f"Need at least {num_devices} devices, got {len(jax.devices())}."
+      )
     device_dims = tuple(mesh_shape.values())
     devices = np.array(jax.devices()[:num_devices]).reshape(device_dims)
     mesh_axes = tuple(mesh_shape.keys())
@@ -193,16 +196,8 @@ class ShardedLookupTest(absltest.TestCase):
         np.ones(target_shape, dtype=np.float32), target_sharding
     )  # same sharding as acts
 
-    # Compile options for TPU
-    compiler_options = {
-        "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
-            True
-        ),
-    }
-
     # TPU forward pass (returns activations and residuals)
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_sharded_forward(tables_arg, indices_arg):
       return nn.lookup(
           tables_arg,
@@ -259,7 +254,9 @@ class ShardedLookupTest(absltest.TestCase):
     self.assertIsNotNone(fwd_compiled_hlo)
     if fwd_compiled_hlo is None:
       self.fail("Expected compiled forward HLO.")
-    self.assertLen(_entry_sparsecore_offloads(fwd_compiled_hlo), 1)
+    self.assertLen(
+        testing.test_util.entry_sparsecore_offloads(fwd_compiled_hlo), 1
+    )
 
     sharded_acts, sharded_residuals = run_sharded_forward(
         fwd_tables, fwd_indices
@@ -285,7 +282,7 @@ class ShardedLookupTest(absltest.TestCase):
 
     # We can use jax.grad because acts and target are regular sharded arrays,
     # and tpu_loss_fn is standard JAX code.
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_tpu_loss_grad(acts):
       return jax.value_and_grad(tpu_loss_fn)(acts)
 
@@ -302,7 +299,7 @@ class ShardedLookupTest(absltest.TestCase):
     # TPU backward routing and optimizer update using apply_and_update
     tpu_opt_state = tpu_optimizer.init(sharded_table)
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_sharded_backward_and_update(
         tables_arg, opt_states_arg, grads_arg, indices_arg, residuals
     ):
@@ -339,7 +336,9 @@ class ShardedLookupTest(absltest.TestCase):
     self.assertIsNotNone(bwd_compiled_hlo)
     if bwd_compiled_hlo is None:
       self.fail("Expected compiled backward HLO.")
-    self.assertLen(_entry_sparsecore_offloads(bwd_compiled_hlo), 1)
+    self.assertLen(
+        testing.test_util.entry_sparsecore_offloads(bwd_compiled_hlo), 1
+    )
 
     new_sharded_table, _ = run_sharded_backward_and_update(
         fwd_tables,
@@ -446,14 +445,8 @@ class ShardedLookupTest(absltest.TestCase):
     tpu_opt = optimizer.SGD(learning_rate=0.1)
     tpu_opt_state = tpu_opt.init(sharded_table)
     strat = nn.strategy.RaggedLookupStrategy()
-    compiler_options = {
-        "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
-            True
-        ),
-    }
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_fwd(table, values, splits):
       return nn.lookup(
           table,
@@ -465,7 +458,7 @@ class ShardedLookupTest(absltest.TestCase):
           sharding_mode="div",
       )
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_bwd(table, opt_state, grad_output, residuals):
       return nn.apply_and_update(
           table,
@@ -488,7 +481,7 @@ class ShardedLookupTest(absltest.TestCase):
     self.assertIsNotNone(fwd_hlo)
     if fwd_hlo is None:
       self.fail("Expected compiled forward HLO.")
-    self.assertLen(_entry_sparsecore_offloads(fwd_hlo), 1)
+    self.assertLen(testing.test_util.entry_sparsecore_offloads(fwd_hlo), 1)
 
     sharded_acts, sharded_residuals = run_fwd(
         sharded_table, sharded_values, sharded_splits
@@ -500,7 +493,7 @@ class ShardedLookupTest(absltest.TestCase):
         atol=1e-5,
     )
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def compute_grads(acts):
       return jax.grad(lambda act: jnp.mean(jnp.square(act - sharded_target)))(
           acts
@@ -517,7 +510,7 @@ class ShardedLookupTest(absltest.TestCase):
     self.assertIsNotNone(bwd_hlo)
     if bwd_hlo is None:
       self.fail("Expected compiled backward HLO.")
-    self.assertLen(_entry_sparsecore_offloads(bwd_hlo), 1)
+    self.assertLen(testing.test_util.entry_sparsecore_offloads(bwd_hlo), 1)
 
     new_table, _ = run_bwd(
         sharded_table, tpu_opt_state, grad_acts, sharded_residuals

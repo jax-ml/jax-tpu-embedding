@@ -73,7 +73,7 @@ class FusedOptimizer(Protocol):
       param: jax.Array,
       state: Any,
   ) -> tuple[jax.Array, Any]:
-    """Post-step computation running on TC after SC execution."""
+    """Post-step computation running on TensorCore after SparseCore execution."""
     return param, state
 
   def apply_update(

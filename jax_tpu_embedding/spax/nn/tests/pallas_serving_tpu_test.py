@@ -49,10 +49,7 @@ class PallasServingTpuTest(parameterized.TestCase):
   @override
   def setUp(self):
     super().setUp()
-    if not (
-        jax.devices()[0].device_kind == "TPU v5"
-        or _JTU.is_device_tpu_at_least(6)
-    ):
+    if not _JTU.has_sparsecore():
       self.skipTest("Does not have a SparseCore present.")
     self.mesh = Mesh(np.array(jax.devices()[:1]), axis_names=("i",))
     self.replicated = NamedSharding(self.mesh, P())
@@ -249,17 +246,10 @@ class PallasServingTpuTest(parameterized.TestCase):
     lowered = jitted.lower(tables, gather_ids, gains, splits)
     compiled = lowered.compile()
     compiled_text = compiled.as_text()
-    assert compiled_text is not None
-
-    entry_hlo = compiled_text.split("\nENTRY ", maxsplit=1)[1].split(
-        "\n}", maxsplit=1
-    )[0]
-    sc_offloads = [
-        line
-        for line in entry_hlo.splitlines()
-        if 'async_execution_thread="sparsecore"' in line
-    ]
-    self.assertLen(sc_offloads, 1)
+    self.assertIsNotNone(compiled_text)
+    if compiled_text is None:
+      self.fail("Compiled executable has no HLO text.")
+    self.assertLen(_JTU.entry_sparsecore_offloads(compiled_text), 1)
     self.assertIn("tpu_custom_call", compiled_text)
 
     activations = compiled(tables, gather_ids, gains, splits)

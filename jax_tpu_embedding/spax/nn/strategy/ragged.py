@@ -92,7 +92,7 @@ class RaggedLookupStrategy(dense.DenseLookupStrategy):
       num_shards: int | None = None,
       mode: sharding.ShardingMode | str = sharding.ShardingMode.MOD,
   ) -> tuple[jax.Array, jax.Array, jax.Array, base.StrategyContext]:
-    """Stage 1: Partitions ragged IDs and builds segment_ids mapping."""
+    """Stage 1: Partitions ragged IDs across shards and records row lengths."""
     if num_shards is None:
       num_shards = 1
     if vocab_size is None:

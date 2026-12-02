@@ -25,7 +25,7 @@ from jax_tpu_embedding.spax.nn.strategy import base
 
 
 class DenseLookupStrategy(base.LookupStrategy):
-  """Dense lookup algorithm using local reduction on dense 2D inputs."""
+  """Dense lookup strategy supporting 1D/2D inputs for local and sharded tables."""
 
   def _flatten_inputs(
       self, inputs: base.RawInputs
@@ -147,8 +147,7 @@ class DenseLookupStrategy(base.LookupStrategy):
         [jnp.array([0], dtype=jnp.int32), jnp.cumsum(recv_counts)[:-1]]
     )
 
-    # Distinct initial values prevent XLA CSE from merging the output buffers of
-    # separate `all_to_all_metadata_sc` calls inside one SparseCore region.
+    # Pass a distinct output buffer for each metadata all-to-all in this region.
     to_owner_offsets_buffer = jnp.full(
         (num_shards, collectives.METADATA_WIDTH), 2, dtype=send_offsets.dtype
     )
@@ -167,8 +166,9 @@ class DenseLookupStrategy(base.LookupStrategy):
         output=to_origin_offsets_buffer,
     )
 
-    # One `T(8)` row per id: the counts and offsets are not `ROW_ALIGN`-aligned,
-    # so ids cannot be packed several to a row.
+    # One `T(8)` row per id: counts and offsets are not
+    # `collectives.METADATA_WIDTH`-aligned, so ids cannot be packed several to
+    # a row.
     operand_indices = jnp.broadcast_to(
         send_ids[:, None], (send_ids.shape[0], collectives.METADATA_WIDTH)
     )

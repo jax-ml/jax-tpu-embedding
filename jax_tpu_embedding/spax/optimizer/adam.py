@@ -166,18 +166,3 @@ class Adam(FusedOptimizer):
     return param + delta_param, AdamState(
         new_m, new_v, count, step_size, scaled_eps
     )
-
-
-def adam(
-    learning_rate: float = 0.001,
-    b1: float = 0.9,
-    b2: float = 0.999,
-    eps: float = 1e-8,
-) -> Adam:
-  """Creates an Adam optimizer instance."""
-  return Adam(
-      learning_rate=learning_rate,
-      b1=b1,
-      b2=b2,
-      eps=eps,
-  )

@@ -11,6 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+"""Verifies `sparse_map_row` execution across CSR and ELL patterns on TPU."""
+
 from absl.testing import absltest
 import jax
 from jax.experimental.scheduling_groups import xla_metadata_call
@@ -255,9 +257,8 @@ class SparseMapRowTest(absltest.TestCase):
         self._run_sparse_map_row(rev_idx_map_fn, (row_ptrs, indices, values))
     )
 
-    # For row 0: ids=[0,1], uniques=[0,1], rev_idx=[0,1]
-    # For row 1: ids=[1,2], uniques=[1,2], rev_idx=[0,1]
-    # For row 2: ids=[2,3,4,5], uniques=[2,3,4,5], rev_idx=[0,1,2,3]
+    # Each non-empty row holds [0, 1, 1, 2, 2, 3, 4, -1] ->
+    # rev_idx [0, 1, 1, 2, 2, 3, 4, -1].
     expected_rev_idx = []
     for i, start in enumerate(row_ptrs[:-1]):
       end = row_ptrs[i + 1]
@@ -474,11 +475,6 @@ class SparseMapRowTest(absltest.TestCase):
     res_row_ptrs, res_indices, res_weighted_vectors = self._run_sparse_map_row(
         gather_fn,
         [sparse_csr, vectors_csr],
-        extra_backend_configs={
-            "loop_config": {
-                "vectorized_dimension": 1,
-            },
-        },
     )
 
     expected_weighted_vectors = np.zeros(

@@ -14,6 +14,7 @@
 """Toy replicated embedding model for SPAX."""
 
 from absl import app
+from absl import logging
 import jax
 from jax.experimental import layout
 import jax.numpy as jnp
@@ -88,12 +89,12 @@ def main(argv):
 
     return new_table, new_opt_state, loss, new_k2
 
-  print(f"Starting {num_steps} training steps...")
+  logging.info("Starting %d training steps...", num_steps)
   for step in range(num_steps):
     embedding_table, opt_state, loss_val, k2 = train_step(
         embedding_table, opt_state, k2
     )
-    print(f"Step {step}: Loss = {loss_val:.6f}")
+    logging.info("Step %d: Loss = %.6f", step, float(loss_val))
 
 
 if __name__ == "__main__":

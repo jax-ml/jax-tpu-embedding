@@ -15,12 +15,6 @@ load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_strict_test
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 load("//third_party/bazel/python:pytype.bzl", "py_binary", "py_library")
 
-# XLA flags required for sharded SparseCore collectives.
-SC_COLLECTIVES_ARGS = [
-    "--xla_tpu_sc_enable_collectives_in_tpu_embedding=true",
-    "--xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer=true",
-]
-
 package(
     default_applicable_licenses = ["//:license"],
     default_visibility = ["//jax_tpu_embedding/spax:__subpackages__"],
@@ -29,7 +23,7 @@ package(
 tpu_py_strict_test(
     name = "toy_model_sharded_test",
     srcs = ["toy_model_sharded.py"],
-    args = SC_COLLECTIVES_ARGS + [
+    args = [
         # "--vmodule=toy_model_sharded=1",
     ],
     main = "toy_model_sharded.py",
@@ -71,6 +65,7 @@ py_library(
         "//jax_tpu_embedding/spax/nn",
         "//jax_tpu_embedding/spax/optimizer",
         pypi_requirement("absl:app"),
+        pypi_requirement("absl/logging"),
         pypi_requirement("jax"),
         pypi_requirement("jax/experimental:layout"),
         pypi_requirement("numpy"),
@@ -80,7 +75,7 @@ py_library(
 tpu_py_strict_test(
     name = "toy_model_sharded_sparse_map_row_test",
     srcs = ["toy_model_sharded_sparse_map_row.py"],
-    args = SC_COLLECTIVES_ARGS + [
+    args = [
         # "--vmodule=toy_model_sharded_sparse_map_row=1",
     ],
     main = "toy_model_sharded_sparse_map_row.py",
@@ -89,6 +84,7 @@ tpu_py_strict_test(
         "//jax_tpu_embedding/spax/optimizer",
         "//third_party/jax:tpu_support",
         pypi_requirement("absl:app"),
+        pypi_requirement("absl/logging"),
         pypi_requirement("jax"),
         pypi_requirement("jax/experimental:layout"),
         pypi_requirement("numpy"),

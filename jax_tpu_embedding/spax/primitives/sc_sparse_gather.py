@@ -27,7 +27,6 @@ import jax.numpy as jnp
 sc_sparse_gather_p = jex.core.Primitive("sc_sparse_gather")
 
 PAD_WIDTH = 8
-INT_MAX = 2**31 - 1
 
 
 # Abstract evaluation rule for sc_sparse_gather.

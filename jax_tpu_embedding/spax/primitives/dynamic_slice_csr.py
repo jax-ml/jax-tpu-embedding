@@ -15,7 +15,6 @@
 
 import functools
 import json
-import logging
 import jax
 from jax import core
 import jax.extend as jex
@@ -29,7 +28,7 @@ dynamic_slice_csr_p.multiple_results = True
 
 
 ################################################################################
-# Functions user by callers.
+# Functions used by callers.
 ################################################################################
 def dynamic_slice_csr(
     csr_row_pointers, minibatch_ptr, csr_pointer_size, num_minibatches
@@ -66,8 +65,8 @@ def _dynamic_slice_csr_abstract_eval(
 ):
   """Specifies the output shapes and dtypes."""
   del minibatch_ptr, csr_pointer_size
-  # Returns (sliced_row_pointers, begin_ptr, end_ptr)
-  # Output row ptrs use input shape as an upper bound for static compilation.
+  # Returns (sliced_row_pointers, begin_ptr, end_ptr), where the output row
+  # pointers hold one minibatch slice (total length // num_minibatches).
   return (
       core.ShapedArray(
           (csr_row_pointers.shape[0] // num_minibatches,), jnp.int32
@@ -94,8 +93,6 @@ def _dynamic_slice_csr_lowering(
       mlir.aval_to_ir_type(ctx.module_context, out_aval_begin),
       mlir.aval_to_ir_type(ctx.module_context, out_aval_end),
   ]
-
-  logging.info("return types: %s", result_types)
 
   # Target the "DynamicSliceCsr" operation in SparseCore
   backend_config = json.dumps({

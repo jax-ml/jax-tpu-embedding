@@ -18,6 +18,7 @@ import time
 from typing import cast
 
 from absl import app
+from absl import logging
 from flax import linen as nn
 import jax
 import jax.numpy as jnp
@@ -149,9 +150,6 @@ def main(argv: Sequence[str]) -> None:
       num_sc_per_device=4,
   )
 
-  feature_specs_mod = nn.FrozenDict(feature_specs_mod)
-  feature_specs_rep = nn.FrozenDict(feature_specs_rep)
-
   table_specs_mod = {
       v.table_spec.name: v.table_spec for v in feature_specs_mod.values()
   }
@@ -171,7 +169,7 @@ def main(argv: Sequence[str]) -> None:
       v.table_spec.vocabulary_size for v in feature_specs_rep.values()
   )
   rep_emb = ReplicatedEmbedding(
-      vocab_size=total_vocab_size_rep, embedding_dim=8
+      vocab_size=total_vocab_size_rep, embedding_dim=embedding_dim
   )
   # Dummy inputs for init
   dummy_values = jnp.zeros((num_ids,), dtype=jnp.int32)
@@ -203,7 +201,11 @@ def main(argv: Sequence[str]) -> None:
   }
   opt_states = {**opt_states_mod, **opt_states_rep}
 
-  @jax.jit
+  @jax.jit(
+      compiler_options={
+          "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
+      }
+  )
   def train_step(sparse_inputs_tuple, target_input, emb_variables, opt_states):
     mod_inputs, rep_inputs = sparse_inputs_tuple
     local_batch_size = batch_size // jax.device_count()
@@ -402,7 +404,7 @@ def main(argv: Sequence[str]) -> None:
 
     return new_emb_vars, new_opt_sts, loss
 
-  print(f"Preprocessing inputs for {num_steps} steps...")
+  logging.info("Preprocessing inputs for %d steps...", num_steps)
   all_inputs = []
   valency = 4
   for _ in range(num_steps):
@@ -431,7 +433,7 @@ def main(argv: Sequence[str]) -> None:
 
     all_inputs.append((sparse_inputs.sparse_dense_matmul_input, inputs_rep))
 
-  print(f"Starting {num_steps} training steps...")
+  logging.info("Starting %d training steps...", num_steps)
   t0 = time.time()
 
   for step in range(num_steps):
@@ -439,13 +441,13 @@ def main(argv: Sequence[str]) -> None:
     emb_variables, opt_states, loss_val = train_step(
         current_input, target, emb_variables, opt_states
     )
-    print(f"Step {step}, loss: {loss_val:.6f}")
+    logging.info("Step %d, loss: %.6f", step, float(loss_val))
 
   jax.tree.map(lambda x: x.block_until_ready(), emb_variables)
 
   t1 = time.time()
-  print(f"Total time for {num_steps} steps: {t1 - t0:.6f} seconds")
-  print(f"Average time per step: {(t1 - t0)/num_steps:.6f} seconds")
+  logging.info("Total time for %d steps: %.6f seconds", num_steps, t1 - t0)
+  logging.info("Average time per step: %.6f seconds", (t1 - t0) / num_steps)
 
 
 if __name__ == "__main__":

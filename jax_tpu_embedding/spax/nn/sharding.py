@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Sharding and mesh utilities for SparseCore single-table embedding execution."""
+"""Sharding and mesh utilities for SparseCore embedding execution."""
 
 from collections.abc import Sequence
 import enum

@@ -11,12 +11,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Toy table-stacked autograd model for SPAX."""
+"""Toy pipelined table-stacked replicated embedding model for SPAX."""
 
 import time
 from typing import cast
 
 from absl import app
+from absl import logging
 from flax import linen as nn
 import jax
 import jax.numpy as jnp
@@ -50,34 +51,24 @@ class ReplicatedEmbedding(nn.Module):
     )[0]
 
 
-def stack_replicated_inputs(
-    local_features, replicated_specs, batch_size_per_device
-):
+def stack_replicated_inputs(local_features, replicated_specs):
   """Stacks inputs for replicated tables on the fly.
 
   Args:
     local_features: Dictionary of raw dense IDs for the local batch.
     replicated_specs: Dictionary of FeatureSpecs for replicated tables.
-    batch_size_per_device: The batch size on this specific device.
 
   Returns:
-    A tuple of (stacked_ids, stacked_segment_ids) ready for lookup.
+    Stacked 1D IDs ready for lookup.
   """
   all_ids = []
-  all_segment_ids = []
   offset = 0
   for feat_name, feat_spec in replicated_specs.items():
     raw_ids = local_features[feat_name]
-    valency = raw_ids.shape[1]
     all_ids.append(raw_ids.reshape(-1) + offset)
-    all_segment_ids.append(
-        jnp.repeat(jnp.arange(batch_size_per_device), valency)
-    )
     offset += feat_spec.table_spec.vocabulary_size
 
-  stacked_ids = jnp.concatenate(all_ids)
-  stacked_segment_ids = jnp.concatenate(all_segment_ids)
-  return stacked_ids, stacked_segment_ids
+  return jnp.concatenate(all_ids)
 
 
 def main(argv):
@@ -140,9 +131,6 @@ def main(argv):
       num_sc_per_device=4,
   )
 
-  feature_specs_mod = nn.FrozenDict(feature_specs_mod)
-  feature_specs_rep = nn.FrozenDict(feature_specs_rep)
-
   table_specs_mod = {
       v.table_spec.name: v.table_spec for v in feature_specs_mod.values()
   }
@@ -162,7 +150,7 @@ def main(argv):
       v.table_spec.vocabulary_size for v in feature_specs_rep.values()
   )
   rep_emb = ReplicatedEmbedding(
-      vocab_size=total_vocab_size_rep, embedding_dim=8
+      vocab_size=total_vocab_size_rep, embedding_dim=embedding_dim
   )
   # We need dummy inputs for init
   dummy_ids = jnp.zeros((num_ids,), dtype=jnp.int32)
@@ -233,9 +221,7 @@ def main(argv):
       for acts in jax.tree.leaves(acts_mod):
         total_activations += acts
 
-      ids, _ = stack_replicated_inputs(
-          rep_inputs_local, feature_specs_rep, local_batch_size
-      )
+      ids = stack_replicated_inputs(rep_inputs_local, feature_specs_rep)
 
       acts_rep = cast(
           jax.Array,
@@ -356,9 +342,7 @@ def main(argv):
       )
       new_emb_vars.update(new_emb_vars_mod)
 
-      ids, _ = stack_replicated_inputs(
-          inputs_rep_local, feature_specs_rep, local_batch_size
-      )
+      ids = stack_replicated_inputs(inputs_rep_local, feature_specs_rep)
 
       o_state = opt_sts_local[stack_name_rep]
 
@@ -426,7 +410,7 @@ def main(argv):
 
   train_step = jax.jit(train_step_fn, static_argnames=["ft"])
 
-  print(f"Preprocessing inputs for {num_steps} steps...")
+  logging.info("Preprocessing inputs for %d steps...", num_steps)
   all_inputs = []
   valency = 4
   for _ in range(num_steps):
@@ -468,7 +452,7 @@ def main(argv):
       tc_function=tc_fn,  # pyrefly: ignore[bad-argument-type]
   )
 
-  print(f"Starting {num_steps + 2} pipelined training steps...")
+  logging.info("Starting %d pipelined training steps...", num_steps + 2)
   t0 = time.time()
 
   step_counter = 0
@@ -484,7 +468,6 @@ def main(argv):
     )
 
     fake_tc_step = not ep_utils.is_output_valid(step_counter, num_steps)
-    print("fake_tc_step", fake_tc_step)
     _, sc_bwd_aux, _, emb_variables, pipeline_state = train_step(
         pipeline_input, opt_states, emb_variables, pipeline_state, fake_tc_step
     )
@@ -497,8 +480,10 @@ def main(argv):
   jax.tree.map(lambda x: x.block_until_ready(), emb_variables)
 
   t1 = time.time()
-  print(f"Total time for {num_steps + 2} steps: {t1 - t0:.6f} seconds")
-  print(f"Average time per step: {(t1 - t0)/(num_steps + 2):.6f} seconds")
+  logging.info("Total time for %d steps: %.6f seconds", num_steps + 2, t1 - t0)
+  logging.info(
+      "Average time per step: %.6f seconds", (t1 - t0) / (num_steps + 2)
+  )
 
 
 if __name__ == "__main__":

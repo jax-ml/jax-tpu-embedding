@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Testing utilities for Spax."""
+"""Testing utilities for SPAX."""
 
 from jax_tpu_embedding.spax.testing import test_util
 

@@ -103,9 +103,9 @@ class DedupedCsrLookupStrategyTest(parameterized.TestCase):
 
   def test_csr_prepare_forward(self):
     strat = strategy.DedupedCsrLookupStrategy(local_batch_size=2)
-    # `[num_shards]` start offsets into the ID buffer (no trailing total): two
-    # shards owning ids[0:2] and ids[2:4].
-    row_ptrs = jnp.array([0, 2], dtype=jnp.int32)
+    # `[num_shards]` exclusive end offsets into the ID buffer: shard 0 owns
+    # ids[0:2] and shard 1 owns ids[8:10] (starting at round_up(2, 8) = 8).
+    row_ptrs = jnp.array([2, 10], dtype=jnp.int32)
     indices = jnp.array([1, 2, 3, 4], dtype=jnp.int32)
     segment_ids = jnp.array([0, 0, 1, 1], dtype=jnp.int32)
     gains = jnp.array([1.0, 1.0, 1.0, 1.0], dtype=jnp.float32)

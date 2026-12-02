@@ -15,6 +15,7 @@
 
 import functools
 import math
+from typing import override
 
 from absl.testing import absltest
 from absl.testing import parameterized
@@ -22,6 +23,7 @@ import jax
 from jax.experimental import layout
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import kernels
+from jax_tpu_embedding.spax import testing
 import numpy as np
 
 
@@ -77,6 +79,12 @@ def _numpy_lookup(
 
 
 class ScPallasLookupTest(parameterized.TestCase):
+
+  @override
+  def setUp(self) -> None:
+    super().setUp()
+    if not testing.test_util.has_sparsecore():
+      self.skipTest("Does not have a SparseCore present.")
 
   def _put_table(self, arr: np.ndarray, use_tc_tiling: bool) -> jax.Array:
     sharding = jax.sharding.SingleDeviceSharding(jax.devices()[0])
@@ -179,9 +187,13 @@ class ScPallasLookupTest(parameterized.TestCase):
     np.testing.assert_allclose(np.asarray(act2), table2[ids2], rtol=1e-5)
 
     compiled_hlo = fused_fn.lower(tables, indices, splits).compile().as_text()
-    assert compiled_hlo is not None
-    self.assertIn('execution_thread="sparsecore"', compiled_hlo)
-    self.assertIn("tpu_custom_call", compiled_hlo)
+    self.assertIsNotNone(compiled_hlo)
+    if compiled_hlo is None:
+      self.fail("Compiled executable has no HLO text.")
+    self.assertLen(testing.test_util.entry_sparsecore_offloads(compiled_hlo), 1)
+    self.assertEqual(
+        compiled_hlo.count('custom_call_target="tpu_custom_call"'), 1
+    )
     self.assertNotRegex(
         compiled_hlo,
         r"f32\[(256,256|128,256|64,128)\][^\n]*=\s*f32\[[^\]]+\]\s*copy\(",
@@ -334,6 +346,7 @@ class ScPallasLookupTest(parameterized.TestCase):
         rtol=2e-2,
         atol=2e-2,
     )
+    np.testing.assert_array_equal(np.asarray(act1)[ids1_np == pad], 0)
     np.testing.assert_array_equal(
         np.asarray(act2).view(np.uint16), exp2.view(np.uint16)
     )

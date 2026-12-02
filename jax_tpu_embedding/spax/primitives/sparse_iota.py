@@ -34,7 +34,6 @@ def sparse_iota(
     max_non_zeroes_per_row: int,
     pad_value: int,
     max_pad_per_row: int,
-    wait_threshold: float = 0.5,
 ):
   """Applies SparseIota to a CSR matrix represented by its row pointers.
 
@@ -44,7 +43,6 @@ def sparse_iota(
     max_non_zeroes_per_row: Maximum number of non-zeros per row.
     pad_value: Value used for padding elements.
     max_pad_per_row: Maximum padding applied per row.
-    wait_threshold: Synchronization wait threshold.
 
   Returns:
     A tuple containing the result of SparseIota.
@@ -55,7 +53,6 @@ def sparse_iota(
       max_non_zeroes_per_row=max_non_zeroes_per_row,
       pad_value=pad_value,
       max_pad_per_row=max_pad_per_row,
-      wait_threshold=wait_threshold,
   )
 
 
@@ -66,10 +63,8 @@ def _sparse_iota_abstract_eval(
     max_non_zeroes_per_row: int,
     pad_value: int,
     max_pad_per_row: int,
-    wait_threshold: float,
 ):
-  del csr_row_pointers, max_non_zeroes_per_row, pad_value
-  del max_pad_per_row, wait_threshold
+  del csr_row_pointers, max_non_zeroes_per_row, pad_value, max_pad_per_row
   return (core.ShapedArray((max_non_zeroes,), jnp.int32),)
 
 
@@ -81,7 +76,6 @@ def _sparse_iota_lowering(
     max_non_zeroes_per_row: int,
     pad_value: int,
     max_pad_per_row: int,
-    wait_threshold: float,
 ):
   """Lowering for SparseIota."""
   del max_non_zeroes
@@ -95,7 +89,7 @@ def _sparse_iota_lowering(
           "max_pad_per_row": max_pad_per_row,
       },
       "sparse_map_row_config": {
-          "wait_threshold": wait_threshold,
+          "wait_threshold": 0.5,
       },
   })
 

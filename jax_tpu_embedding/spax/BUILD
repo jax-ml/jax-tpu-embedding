@@ -18,11 +18,6 @@ package(
     default_visibility = ["//jax_tpu_embedding/spax:__subpackages__"],
 )
 
-filegroup(
-    name = "spax",
-    srcs = glob(["**"]),
-)
-
 py_library(
     name = "spax_lib",
     srcs = ["__init__.py"],
@@ -34,9 +29,4 @@ py_library(
         "//jax_tpu_embedding/spax/optimizer",
         "//jax_tpu_embedding/spax/primitives",
     ],
-)
-
-alias(
-    name = "test_util",
-    actual = "//jax_tpu_embedding/spax/testing:test_util",
 )

@@ -11,7 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-import logging
+"""Verifies execution and jaxpr tracing of `dynamic_slice_csr` on TPU."""
+
 from absl.testing import absltest
 import jax
 from jax.experimental import layout
@@ -24,10 +25,9 @@ class DynamicSliceCsrTest(absltest.TestCase):
 
   def test_dynamic_slice_csr_jit(self):
     num_devices = len(jax.devices())
-    num_scs = num_devices * 4
 
     num_minibatches = 2
-    csr_pointer_size = 4 * num_scs
+    csr_pointer_size = 16 * num_devices
     row_ptr_size = 8
 
     mesh = jax.sharding.Mesh(jax.devices(), axis_names=("i",))
@@ -38,8 +38,6 @@ class DynamicSliceCsrTest(absltest.TestCase):
         ),
         jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec()),
     )
-
-    logging.info("Running on mesh %s", mesh)
 
     def _dynamic_slice_csr(ptrs, offset, size):
       ptrs, begin, end = primitives.dynamic_slice_csr(
@@ -76,30 +74,25 @@ class DynamicSliceCsrTest(absltest.TestCase):
     row_ptrs = jnp.array(row_ptrs_arr, dtype=jnp.int32)
     res_ptrs, begin, end = run_op(row_ptrs, 0, csr_pointer_size)
 
-    expected_ptrs_arr = [
-        (i + 1) * row_ptr_size for i in range(csr_pointer_size)
-    ]
-    expected_ptrs = np.asarray(expected_ptrs_arr, dtype=jnp.int32)
+    expected_ptrs = np.asarray(
+        [(i + 1) * row_ptr_size for i in range(csr_pointer_size)],
+        dtype=np.int32,
+    )
     np.testing.assert_array_equal(np.asarray(res_ptrs), expected_ptrs)
     self.assertEqual(begin.item(), 0)
     self.assertEqual(end.item(), csr_pointer_size * row_ptr_size)
 
     # Minibatch 1
-
     res_ptrs2, begin2, end2 = run_op(
         row_ptrs, csr_pointer_size, csr_pointer_size
     )
 
-    expected_ptrs_arr = [
-        (i + 1) * row_ptr_size for i in range(csr_pointer_size)
-    ]
-    expected_ptrs = np.asarray(expected_ptrs_arr, dtype=jnp.int32)
     np.testing.assert_array_equal(np.asarray(res_ptrs2), expected_ptrs)
     self.assertEqual(begin2.item(), csr_pointer_size * row_ptr_size)
     self.assertEqual(end2.item(), csr_pointer_size * 2 * row_ptr_size)
 
-  def test_lowering_to_custom_call(self):
-    """Verifies that the JAXPR contains the correct CustomCall target."""
+  def test_jaxpr_tracing(self):
+    """Verifies that tracing binds the `dynamic_slice_csr` primitive."""
     row_ptrs = jnp.zeros((10,), dtype=jnp.int32)
     dynamic_slice_csr_fn = (
         lambda ptrs, offset, size: primitives.dynamic_slice_csr(
@@ -107,10 +100,6 @@ class DynamicSliceCsrTest(absltest.TestCase):
         )
     )
     jaxpr = jax.make_jaxpr(dynamic_slice_csr_fn)(row_ptrs, 0, 5)
-
-    logging.info("jaxpr is %s", jaxpr)
-
-    # Check for the custom call target string in the jaxpr
     self.assertIn("dynamic_slice_csr", str(jaxpr))
 
 

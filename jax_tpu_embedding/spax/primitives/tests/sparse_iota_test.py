@@ -11,16 +11,17 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+"""Verifies numerical correctness of `sparse_iota` across row layouts on TPU."""
+
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
-from jax.experimental import xla_metadata
+from jax.experimental.scheduling_groups import xla_metadata_call
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 import numpy as np
 
 sparse_iota = primitives.sparse_iota
-set_xla_metadata = xla_metadata.set_xla_metadata
 
 
 def compute_expected_sparse_iota(row_sizes, pad_size, pad_value):
@@ -31,8 +32,6 @@ def compute_expected_sparse_iota(row_sizes, pad_size, pad_value):
     # Round up to multiple of pad_size
     padded_size = ((size + pad_size - 1) // pad_size) * pad_size
     num_pads = padded_size - size
-    if num_pads < 0:
-      num_pads = 0
 
     pads = [pad_value] * int(num_pads)
     expected_output.extend(cols)
@@ -50,7 +49,7 @@ def get_test_cases():
   cases.append(([0] * 8, 8))
   # 3. Corner cases
   cases.append(([0, 2, 24, 0, 0, 0, 0, 0], 8))
-  # 4. Monotonically increasing (Existing)
+  # 4. Monotonically increasing
   cases.append(([1, 2, 3, 4, 5, 6, 7, 8], 8))
   # 5. Constant non-zero size
   cases.append(([15] * 8, 8))
@@ -87,15 +86,15 @@ class SparseIotaTest(parameterized.TestCase):
   ):
 
     @jax.jit
+    @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
     def test_func(ptrs):
-      with xla_metadata.set_xla_metadata(_xla_compute_type="sparse"):
-        return sparse_iota(
-            ptrs,
-            max_non_zeroes=max_non_zeroes,
-            max_non_zeroes_per_row=max_non_zeroes_per_row,
-            pad_value=pad_value,
-            max_pad_per_row=max_pad_per_row,
-        )
+      return sparse_iota(
+          ptrs,
+          max_non_zeroes=max_non_zeroes,
+          max_non_zeroes_per_row=max_non_zeroes_per_row,
+          pad_value=pad_value,
+          max_pad_per_row=max_pad_per_row,
+      )
 
     return test_func(row_pointers)
 

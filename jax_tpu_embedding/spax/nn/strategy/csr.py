@@ -40,7 +40,7 @@ _INT32_MAX = int(jnp.iinfo(jnp.int32).max)
 
 def _exclusive_cumsum(x: jax.Array) -> jax.Array:
   """Exclusive cumsum of a 1D array, i.e. `[0, x[0], x[0]+x[1], ...]`."""
-  # `lax.pad` instead of `jnp.concatenate`, which does not fuse on SparseCore.
+  # Shift with `lax.pad` to keep the exclusive cumsum in the SparseCore region.
   return jax.lax.pad(jnp.cumsum(x), jnp.array(0, dtype=x.dtype), [(1, -1, 0)])
 
 
@@ -483,7 +483,6 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       )
 
     context = base.StrategyContext(
-        row_ptrs=row_ptrs,
         gains=gains,
         rev_idx=rev_idx,
         send_counts=send_counts,
@@ -582,7 +581,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     `sc_sparse_gather` expects, in whole chunks of `round_up(count, ROW_ALIGN)`
     ids, so the alignment gap after each received chunk holds the sender's
     `pad_value` padding. Written so that it compiles inside the single fused
-    SparseCore region opened by `wrap_forward`.
+    SparseCore region enclosing the pipeline.
 
     Args:
       send_ids: `[rows, max_unique_ids]` ELL table of deduplicated ids, shard
@@ -590,12 +589,13 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         rows are packed back to back instead).
       send_counts: Number of ids sent to each shard.
       send_offsets: Offset of each shard's ids in the flattened `send_ids`.
-      embedding_dim: Length of the innermost SparseCore routing dimension.
+      embedding_dim: Unused; kept for interface compatibility.
       sharded_axis: Sharding mesh axis name(s).
 
     Returns:
       The ids received from all shards and the routing metadata for stages 3-4.
     """
+    del embedding_dim
     if send_counts is None or send_offsets is None:
       raise ValueError(
           f"{type(self).__name__}.scatter_ids requires `send_counts` and"
@@ -696,7 +696,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     """Stage 3: Local SparseCore sparse gather on the shard owner.
 
     Stage 2 hands back a genuine CSR layout, so the gather is a single
-    `SparseGather` over the row pointers, producing a row-packed output.
+    `sc_sparse_gather` over the row pointers, producing a row-packed output.
 
     Args:
       table: Local embedding table shard of shape `[rows, dim]`.
@@ -844,8 +844,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     self._check_combiner(combiner)
     assert self.local_batch_size is not None
     _, _, segment_ids, _ = self._unpack_csr(inputs.indices)
-    # Sort by sample id so the pooling scatter can use sorted indices: an
-    # unsorted scatter is not supported when `init_buf` lives in HBM.
+    # Sort by sample id so the pooling scatter uses sorted indices.
     key_bitwidth = _sort_key_bitwidth(self.local_batch_size - 1, self.pad_value)
     sorted_segment_ids, sorted_rev_idx, sorted_gains = (
         xla_metadata.set_xla_metadata(

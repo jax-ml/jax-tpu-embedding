@@ -240,23 +240,7 @@ class CoreTest(absltest.TestCase):
     scatter_ids = jnp.array([0, 0, 1, 1], dtype=jnp.int32)
 
     lowered = _serving_hlo_test_fn.lower(table, gather_ids, scatter_ids)
-    hlo_text = lowered.as_text("hlo")
-
-    lines = hlo_text.split("\n")
-    computations = {}
-    current_comp = None
-    comp_lines = []
-    for line in lines:
-      stripped = line.strip()
-      if stripped.endswith("{"):
-        current_comp = stripped.rstrip("{").strip()
-        comp_lines = []
-      elif current_comp is not None:
-        if stripped == "}":
-          computations[current_comp] = "\n".join(comp_lines)
-          current_comp = None
-        else:
-          comp_lines.append(line)
+    computations = _parse_hlo_computations(lowered.as_text("hlo"))
 
     fused_comps = [
         name

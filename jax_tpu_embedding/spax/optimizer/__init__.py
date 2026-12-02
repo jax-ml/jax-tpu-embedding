@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""SparseCore-optimized optimizers for Spax."""
+"""SparseCore-optimized optimizers for SPAX."""
 
 from jax_tpu_embedding.spax.optimizer.adagrad import AdaGrad
 from jax_tpu_embedding.spax.optimizer.adam import Adam

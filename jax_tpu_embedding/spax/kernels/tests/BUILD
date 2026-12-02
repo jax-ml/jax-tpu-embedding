@@ -24,6 +24,7 @@ tpu_py_strict_test(
     srcs = ["sc_pallas_lookup_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/kernels",
+        "//jax_tpu_embedding/spax/testing",
         "//third_party/jax:tpu_support",
         pypi_requirement("absl/testing:absltest"),
         pypi_requirement("absl/testing:parameterized"),

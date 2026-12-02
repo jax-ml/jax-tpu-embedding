@@ -53,10 +53,10 @@ def sc_scatter(
     unique_indices: Whether indices are known to be unique (e.g. univalent
       scatter-overwrite), letting the compiler skip conflict handling.
     pad_value: Optional sentinel index marking padding entries. When set, the
-      lowered HLO scatter attaches `FILTER_INDEX_FRONTEND_ATTR` as a hint for
-      SparseCore hardware filtering. Support is backend-dependent; non-padded
-      `indices` (and all `indices` on backends that do not honor the attribute)
-      must be in bounds.
+      lowered HLO scatter attaches a padding-sentinel frontend attribute as a
+      hint for SparseCore hardware filtering. Support is backend-dependent;
+      non-padded `indices` (and all `indices` on backends that do not honor the
+      attribute) must be in bounds.
 
   Returns:
     The operand array with updates applied.

@@ -21,7 +21,6 @@ from jax_tpu_embedding.spax.primitives.sc_all_to_all import sc_all_to_all
 from jax_tpu_embedding.spax.primitives.sc_bincount import sc_bincount
 from jax_tpu_embedding.spax.primitives.sc_coo_to_csr import sc_coo_to_csr
 from jax_tpu_embedding.spax.primitives.sc_coo_to_csr import sc_coo_to_csr_p
-from jax_tpu_embedding.spax.primitives.sc_gather import FILTER_INDEX_FRONTEND_ATTR
 from jax_tpu_embedding.spax.primitives.sc_gather import sc_gather
 from jax_tpu_embedding.spax.primitives.sc_gather import sc_gather_p
 from jax_tpu_embedding.spax.primitives.sc_scatter import sc_scatter
@@ -39,7 +38,6 @@ from jax_tpu_embedding.spax.primitives.sparse_map_row import sparse_map_row_p
 __all__ = [
     "BoundedArray",
     "BoundedShapedArray",
-    "FILTER_INDEX_FRONTEND_ATTR",
     "SPARSE_GATHER_PAD_WIDTH",
     "dynamic_slice_csr",
     "dynamic_slice_csr_p",

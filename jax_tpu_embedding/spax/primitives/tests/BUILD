@@ -59,12 +59,12 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+py_test(
     name = "bounded_shape_test",
     srcs = ["bounded_shape_test.py"],
+    type_checking = True,
     deps = [
         "//jax_tpu_embedding/spax/primitives:bounded_shape",
-        "//third_party/jax:tpu_support",
         pypi_requirement("absl/testing:absltest"),
         pypi_requirement("jax"),
         pypi_requirement("numpy"),

@@ -18,8 +18,7 @@ distributed SPMD (`mesh` + `sharding`) execution, and execute in three phases:
         pre-allocate the destination pooling buffer (`init_buf`) on TensorCore.
     *   In `nn.apply_and_update`, calls `optimizer.prepare_step(opt_state)` and
         `strategy.prepare_backward(indices, grad_output=..., opt_state=...)` to
-        normalize inputs and run any TensorCore backward pre-step hooks (e.g.,
-        gradient preconditioning).
+        normalize inputs and run optional TensorCore pre-step work.
 2.  **Phase 2 — Fused SparseCore Execution (`compute_type="tpu_embedding"`)**:
     *   Wraps the entire single- or multi-table execution (`_sc_lookup` /
         `_sc_step`) in a single
@@ -42,10 +41,10 @@ distributed SPMD (`mesh` + `sharding`) execution, and execute in three phases:
             `[batch_size, embedding_dim]` activations via
             `primitives.sc_scatter`.
     *   **Backward (`_run_backward_stages`)**:
-        1.  Reuses `(routing_info, ctx)` from `residuals` when passed to
-            `nn.apply_and_update(..., residuals=residuals)`, or recomputes
-            `partition_and_sort_ids` and `scatter_ids` from `indices` when
-            `residuals` is `None`.
+        1.  Reuses `(prepared_inputs, routing_info, ctx)` from `residuals` when
+            passed to `nn.apply_and_update(..., residuals=residuals)`, or
+            recomputes `partition_and_sort_ids` and `scatter_ids` from
+            `indices` when `residuals` is `None`.
         2.  `local_gradient_reduction` (Stage 5\*): Unpools upstream
             `grad_output` `[batch_size, embedding_dim]` into per-lookup gradient
             vectors.
@@ -72,8 +71,8 @@ The `nn/strategy/` package provides five built-in strategies:
 | Strategy | Input Format (`indices`) | Supported Execution Modes | Combiners | Backward (`apply_and_update`) | Typical Use Case |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | `DenseLookupStrategy` ([`strategy/dense.py`](strategy/dense.py)) | `jax.Array` of shape `[batch_size, valency]` (multivalent) or `[batch_size]` (univalent 1D) | Local (`mesh=None`) and SPMD sharded (`mesh` + `sharding`) | `SUM`, `MEAN`, `SQRTN` | Yes (and `jax.grad` on single device) | Default strategy (`strategy=None`) for fixed-valency dense ID tensors |
-| `RaggedLookupStrategy` ([`strategy/ragged.py`](strategy/ragged.py)) | `(values, row_splits)` (normalized to `(values, row_lengths)` in `prepare_forward` / `prepare_backward`) | Local (`mesh=None`) and SPMD sharded (`mesh` + `sharding`) | `SUM`, `MEAN`, `SQRTN` | Yes | Variable-length multivalent features represented with ragged `row_splits` |
-| `DedupedCsrLookupStrategy` ([`strategy/csr.py`](strategy/csr.py)) | `(row_ptrs, indices, segment_ids, gains)` | SPMD sharded (`num_shards > 1`) | `SUM` only (fold `MEAN`/`SQRTN` into `gains` during CSR preprocessing) | Yes | Sharded training with host CSR bucketing and SparseCore hardware ID deduplication (`sparse_map_row`) |
+| `RaggedLookupStrategy` ([`strategy/ragged.py`](strategy/ragged.py)) | `(values, row_splits)` (normalized to `(values, row_lengths)` in `prepare_forward` / `prepare_backward`) | Local (`mesh=None`) and SPMD sharded (`mesh` + `sharding`) | `SUM`, `MEAN`, `SQRTN` | Yes (and `jax.grad` on single device) | Variable-length multivalent features represented with ragged `row_splits` |
+| `DedupedCsrLookupStrategy` ([`strategy/csr.py`](strategy/csr.py)) | `(row_ptrs, indices, segment_ids, gains)` | Local and SPMD sharded (`num_shards >= 1`) | `SUM` only (fold `MEAN`/`SQRTN` into `gains` during CSR preprocessing) | Yes | Local or sharded training with host CSR bucketing and SparseCore hardware ID deduplication (`sparse_map_row`) |
 | `ServingLookupStrategy` ([`strategy/serving.py`](strategy/serving.py)) | `gather_ids` (1D) or `(gather_ids[, scatter_ids][, gains][, row_lengths][, row_splits])` (pass `scatter_ids=None` for CSR row input) | Local / replicated (`mesh=None`, forward-only) | `SUM`, `MEAN`, `SQRTN` | No (`NotImplementedError`) | Low-latency inference with optional tail padding (`pad_value`, `PadMode`) and OOB handling (`OobPolicy`) |
 | `PallasServingLookupStrategy` ([`strategy/pallas_serving.py`](strategy/pallas_serving.py)) | `gather_ids` (1D) or `(gather_ids, None[, gains][, row_lengths][, row_splits])` | Local / replicated (`mesh=None`, forward-only) | `SUM`, `MEAN`, `SQRTN` | No (`NotImplementedError`) | Fused SparseCore Pallas CSR/univalent serving lookup without intermediate HBM round-trips; mixable per table with `ServingLookupStrategy` |
 
@@ -156,9 +155,10 @@ new_table, new_opt_state = nn.apply_and_update(
 ### 3\. Hardware-Deduplicated CSR Strategy (`DedupedCsrLookupStrategy`)
 
 Use `nn.strategy.DedupedCsrLookupStrategy(local_batch_size=...,
-max_ids_per_device=..., max_unique_ids_per_device=...)` for multi-shard tables
-(`num_shards > 1`) when inputs are pre-partitioned by destination TPU device
-shard into CSR format `(row_ptrs, indices, segment_ids, gains)`.
+max_ids_per_device=..., max_unique_ids_per_device=...)` for local or
+multi-shard tables (`num_shards >= 1`) when inputs are pre-partitioned by
+destination TPU device shard into CSR format
+`(row_ptrs, indices, segment_ids, gains)`.
 
 > NOTE: `row_ptrs[i]` is the END of shard `i`'s ids in `indices`; shard `i`
 > starts at `row_ptrs[i-1]` rounded up to 8 (shard 0 at 0), and trailing entries
@@ -168,9 +168,10 @@ shard into CSR format `(row_ptrs, indices, segment_ids, gains)`.
 > individual SparseCore: `max_ids_per_device` bounds the ids a device sends to
 > any one target TPU device shard, and `max_unique_ids_per_device` bounds the
 > distinct ones, sizing the per-row SparseCore buffers and the exchange buffers.
-> `DedupedCsrLookupStrategy` wraps its 5 forward stages into a single fused
-> SparseCore region (`wrap_forward`) using `primitives.sc_sparse_gather` and
-> only supports `Combiner.SUM`; fold `MEAN` or `SQRTN` scaling into `gains`
+> `DedupedCsrLookupStrategy` runs inside a single fused SparseCore region
+> (`nn.lookup` / `nn.apply_and_update` open the region; `wrap_forward` /
+> `wrap_backward` wrap standalone calls) using `primitives.sc_sparse_gather`
+> and only supports `Combiner.SUM`; fold `MEAN` or `SQRTN` scaling into `gains`
 > during host CSR preprocessing. Pad `indices` and `segment_ids` with the
 > strategy's `pad_value` (default `INT32_MAX`), which must be larger than every
 > real id and sample id; the strategy passes it on to the optimizer.
@@ -342,8 +343,8 @@ defined in [`strategy/base.py`](strategy/base.py):
 2.  **`StrategyContext`**: Carries in-pipeline SparseCore intermediates from
     Stage 1 (`partition_and_sort_ids`) to Stage 5 (`reduce_vectors` and
     `local_gradient_reduction`).
-    *   Built-in fields include `sort_idx`, `row_lengths`, `gains`, `row_ptrs`,
-        `rev_idx`, `unique_ids`, and `scatter_ids`.
+    *   Built-in fields include `sort_idx`, `row_lengths`, `gains`, `rev_idx`,
+        `send_counts`, and `scatter_ids`.
     *   If your strategy requires custom per-step state, subclass
         `StrategyContext` with `@jax.tree_util.register_dataclass` and
         `@dataclasses.dataclass(eq=False)` (marking any non-array compile-time

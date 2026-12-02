@@ -120,8 +120,9 @@ class ServingLookupStrategy(base.LookupStrategy):
   For multivalent features, it fuses embedding gather and activation buffer
   scatter into a single SparseCore computation via
   `@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")`.
-  For univalent features, it executes a pure gather on SparseCore when no
-  scatter_ids are provided or when `is_univalent=True`.
+  For univalent features, it executes a pure gather on SparseCore when
+  `scatter_ids`, `row_lengths`, and `row_splits` are all omitted, or when
+  `is_univalent=True`.
 
   Input contract: `scatter_ids` must be sample-major (monotonically
   non-decreasing across valid entries), which is the natural row-major layout of

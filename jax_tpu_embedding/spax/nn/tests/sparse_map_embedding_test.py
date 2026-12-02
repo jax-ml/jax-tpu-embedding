@@ -11,9 +11,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for sharded_sparse_map_row and associated examples/utilities."""
+"""Verifies sharded DedupedCsrLookupStrategy forward, backward, and optimizer parity on TPU."""
 
 import re
+from typing import override
 
 from absl.testing import absltest
 from absl.testing import parameterized
@@ -24,11 +25,23 @@ from jax.sharding import Mesh
 from jax.sharding import PartitionSpec
 from jax_tpu_embedding.spax import nn
 from jax_tpu_embedding.spax import optimizer
+from jax_tpu_embedding.spax import testing
 from jax_tpu_embedding.spax.examples.sharded import toy_model_sharded_sparse_map_row
 import numpy as np
 
+_COMPILER_OPTIONS = {
+    "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
+    "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": True,
+}
+
 
 class ShardedSparseMapRowTest(parameterized.TestCase):
+
+  @override
+  def setUp(self):
+    super().setUp()
+    if not testing.test_util.has_sparsecore():
+      self.skipTest("Does not have a SparseCore present.")
 
   def test_prepare_csr_data_host_small_size(self):
     """Verifies prepare_csr_data_host with small batch size and valency."""
@@ -143,7 +156,7 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     vocab_size = 100000
     num_devices = len(jax.devices())
     if num_devices <= 1:
-      self.skipTest("DedupedCsrLookupStrategy requires num_shards > 1.")
+      self.skipTest("Sharded CSR test requires at least 2 devices.")
     local_batch_size = 32
     valency = 4
     batch_size = local_batch_size * num_devices
@@ -199,12 +212,6 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     segment_ids = jax.device_put(segment_ids_np, input_sharding_1d)
     gains = jax.device_put(gains_np, input_sharding_1d)
     row_ptrs = jax.device_put(row_ptrs_np, input_sharding_1d)
-    compiler_options = {
-        "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
-            True
-        ),
-    }
 
     strategy = nn.strategy.DedupedCsrLookupStrategy(
         local_batch_size=local_batch_size,
@@ -216,7 +223,7 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
         ),
     )
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_fwd(table, row_ptrs, indices, segment_ids, gains):
       return nn.lookup(
           table,
@@ -275,7 +282,7 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     """
     num_devices = len(jax.devices())
     if num_devices <= 1:
-      self.skipTest("DedupedCsrLookupStrategy requires num_shards > 1.")
+      self.skipTest("Sharded CSR test requires at least 2 devices.")
     vocab_size = 100000
     embedding_dim = 128
     valency = 4
@@ -358,14 +365,8 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
         max_ids_per_device=max_ids_per_device,
         max_unique_ids_per_device=max_ids_per_device,
     )
-    compiler_options = {
-        "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
-            True
-        ),
-    }
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_fwd(table, row_ptrs, indices, segment_ids, gains):
       return nn.lookup(
           table,
@@ -375,7 +376,7 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
           strategy=strategy,
       )
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_bwd(
         table, opt_state, row_ptrs, indices, segment_ids, gains, grad_output
     ):
@@ -457,10 +458,14 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
       ("duplicate_ids_dim144", True, 144),
       ("duplicate_ids_dim384", True, 384),
   )
-  def test_apply_and_update_local_backward(self, duplicates, embedding_dim):
-    """Verifies apply_and_update backward pass without forward pass."""
+  def test_apply_and_update_standalone_backward(
+      self, duplicates, embedding_dim
+  ):
+    """Verifies sharded apply_and_update backward pass without forward pass."""
     vocab_size = 100000
     num_devices = len(jax.devices())
+    if num_devices <= 1:
+      self.skipTest("Sharded CSR test requires at least 2 devices.")
     local_batch_size = 32
     valency = 4
     batch_size = local_batch_size * num_devices
@@ -519,14 +524,8 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
 
     opt = optimizer.SGD(1.0)
     opt_state = opt.init(embedding_table_sharded)
-    compiler_options = {
-        "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
-            True
-        ),
-    }
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_bwd(
         table, opt_state, row_ptrs, indices, segment_ids, gains, grad_output
     ):
@@ -561,11 +560,10 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     for s in range(batch_size):
       for c in range(valency):
         coord = inputs_np[s, c]
-        if coord != -1:
-          phys_row = (coord % num_devices) * local_vocab_size + (
-              coord // num_devices
-          )
-          grad_table_host[phys_row] += grad_output_np[s] * gains_2d[s, c]
+        phys_row = (coord % num_devices) * local_vocab_size + (
+            coord // num_devices
+        )
+        grad_table_host[phys_row] += grad_output_np[s] * gains_2d[s, c]
     expected_new_table = embedding_table - 1.0 * grad_table_host
 
     actual_new_table = jax.device_get(new_table)
@@ -587,7 +585,7 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     vocab_size = 100000
     num_devices = len(jax.devices())
     if num_devices <= 1:
-      self.skipTest("DedupedCsrLookupStrategy requires num_shards > 1.")
+      self.skipTest("Sharded CSR test requires at least 2 devices.")
     local_batch_size = 32
     valency = 4
     batch_size = local_batch_size * num_devices
@@ -646,12 +644,6 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     grad_output_sharded = jax.device_put(grad_output, grad_sharding)
 
     opt_state = opt.init(embedding_table_sharded)
-    compiler_options = {
-        "xla_tpu_sc_enable_collectives_in_tpu_embedding": True,
-        "xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer": (
-            True
-        ),
-    }
 
     strategy = nn.strategy.DedupedCsrLookupStrategy(
         local_batch_size=local_batch_size,
@@ -659,7 +651,7 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
         max_unique_ids_per_device=local_batch_size * valency,
     )
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_fwd(table, row_ptrs, indices, segment_ids, gains):
       return nn.lookup(
           (table,) * num_tables,
@@ -669,7 +661,7 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
           strategy=strategy,
       )
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_bwd(
         table, opt_state, row_ptrs, indices, segment_ids, gains, grad_output
     ):
@@ -684,7 +676,7 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
           strategy=strategy,
       )
 
-    @jax.jit(compiler_options=compiler_options)
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
     def run_bwd_with_residuals(table, opt_state, grad_output, residuals):
       return nn.apply_and_update(
           (table,) * num_tables,
@@ -726,8 +718,6 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
         grad_output_sharded,
         residuals,
     )
-    new_table_res, new_opt_state_res = new_tables_res[0], new_opt_states_res[0]
-
     new_tables, new_opt_states = run_bwd(
         embedding_table_sharded,
         opt_state,
@@ -737,21 +727,10 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
         gains,
         grad_output_sharded,
     )
-    new_table, new_opt_state = new_tables[0], new_opt_states[0]
-
-    np.testing.assert_allclose(
-        jax.device_get(new_table_res),
-        jax.device_get(new_table),
-        rtol=1e-5,
-        atol=1e-5,
-    )
-    jax.tree.map(
-        lambda a, e: np.testing.assert_allclose(a, e, rtol=1e-5, atol=1e-5)
-        if isinstance(a, (np.ndarray, jax.Array, float, int))
-        else None,
-        jax.device_get(new_opt_state_res),
-        jax.device_get(new_opt_state),
-    )
+    self.assertLen(new_tables_res, num_tables)
+    self.assertLen(new_opt_states_res, num_tables)
+    self.assertLen(new_tables, num_tables)
+    self.assertLen(new_opt_states, num_tables)
 
     grad_output_np = np.array(grad_output)
     grad_table_host = np.zeros_like(embedding_table)
@@ -760,12 +739,11 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     for s in range(batch_size):
       for c in range(valency):
         coord = inputs_np[s, c]
-        if coord != -1:
-          phys_row = (coord % num_devices) * local_vocab_size + (
-              coord // num_devices
-          )
-          grad_table_host[phys_row] += grad_output_np[s] * gains_2d[s, c]
-          touched_rows[phys_row] = True
+        phys_row = (coord % num_devices) * local_vocab_size + (
+            coord // num_devices
+        )
+        grad_table_host[phys_row] += grad_output_np[s] * gains_2d[s, c]
+        touched_rows[phys_row] = True
 
     # Host reference verification using FusedOptimizer directly on host arrays.
     # Only rows actually touched by active indices are updated on SparseCore.
@@ -773,36 +751,39 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
     dense_new_table, dense_opt_state = opt.apply_update(
         embedding_table, host_init_opt_state, jnp.array(grad_table_host)
     )
-    expected_new_table = jnp.where(
-        touched_rows, dense_new_table, embedding_table
-    )
-    expected_opt_state = jax.tree.map(
-        lambda new_leaf, init_leaf: jnp.where(touched_rows, new_leaf, init_leaf)
-        if isinstance(new_leaf, jax.Array) and new_leaf.ndim == 2
-        else new_leaf,
-        dense_opt_state,
-        host_init_opt_state,
+    expected_new_table = jax.device_get(
+        jnp.where(touched_rows, dense_new_table, embedding_table)
     )
 
-    actual_new_table = jax.device_get(new_table)
-    np.testing.assert_allclose(
-        actual_new_table,
-        jax.device_get(expected_new_table),
-        rtol=1e-5,
-        atol=1e-5,
+    def _mask_touched(new_leaf, init_leaf):
+      if isinstance(new_leaf, jax.Array) and new_leaf.ndim == 2:
+        return jnp.where(touched_rows, new_leaf, init_leaf)
+      return new_leaf
+
+    expected_opt_state_host = jax.device_get(
+        jax.tree.map(_mask_touched, dense_opt_state, host_init_opt_state)
     )
 
-    # Verify that every leaf array inside the sharded opt_state exactly
-    # matches the host reference
-    actual_opt_state = jax.device_get(new_opt_state)
-    expected_opt_state_host = jax.device_get(expected_opt_state)
-    jax.tree.map(
-        lambda a, e: np.testing.assert_allclose(a, e, rtol=1e-5, atol=1e-5)
-        if isinstance(a, (np.ndarray, jax.Array, float, int))
-        else None,
-        actual_opt_state,
-        expected_opt_state_host,
-    )
+    for table_idx in range(num_tables):
+      actual_table_res = jax.device_get(new_tables_res[table_idx])
+      actual_table = jax.device_get(new_tables[table_idx])
+      actual_opt_res = jax.device_get(new_opt_states_res[table_idx])
+      actual_opt = jax.device_get(new_opt_states[table_idx])
+
+      np.testing.assert_allclose(
+          actual_table_res, actual_table, rtol=1e-5, atol=1e-5
+      )
+      np.testing.assert_allclose(
+          actual_table, expected_new_table, rtol=1e-5, atol=1e-5
+      )
+      for opt_state_to_check in (actual_opt_res, actual_opt):
+        jax.tree.map(
+            lambda a, e: np.testing.assert_allclose(a, e, rtol=1e-5, atol=1e-5)
+            if isinstance(a, (np.ndarray, jax.Array, float, int))
+            else None,
+            opt_state_to_check,
+            expected_opt_state_host,
+        )
 
   @parameterized.named_parameters(
       ("adagrad", optimizer.AdaGrad(0.1), False, 16),

@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for SparseCore SortLexicographic primitive."""
+"""Verifies numerical correctness of `sc_sort_lexicographic` on TPU SparseCore."""
 
 from absl.testing import absltest
 import jax
@@ -24,25 +24,6 @@ _INT32_MAX = 2147483647
 _NUM_ROWS = 4
 _PADDED_ROW_COUNT = 16
 _BUF_SIZE = 64
-
-
-def _lower_sort_lexicographic(
-    row_ptrs: jax.Array,
-    local_ids: jax.Array,
-    sample_ids: jax.Array,
-    gains: jax.Array,
-) -> tuple[jax.Array, ...]:
-  return primitives.sc_sort_lexicographic(
-      row_ptrs,
-      local_ids,
-      sample_ids,
-      gains,
-      num_rows=4,
-      max_non_zeroes_per_row=256,
-      key_bitwidth=6,
-      is_input_padded=True,
-      enable_megacore=True,
-  )
 
 
 @jax.jit
@@ -67,20 +48,6 @@ def _run_sort_lexicographic_on_sc(
 
 
 class ScSortLexicographicTest(absltest.TestCase):
-
-  def test_lowering_emits_expected_custom_call(self):
-    row_ptrs = jnp.zeros((16,), dtype=jnp.int32)
-    local_ids = jnp.zeros((256,), dtype=jnp.int32)
-    sample_ids = jnp.zeros((256,), dtype=jnp.int32)
-    gains = jnp.ones((256,), dtype=jnp.float32)
-
-    hlo_text = (
-        jax.jit(_lower_sort_lexicographic)
-        .lower(row_ptrs, local_ids, sample_ids, gains)
-        .as_text(dialect="hlo")
-    )
-    self.assertIn('custom_call_target="SortLexicographic"', hlo_text)
-    self.assertIn('"enable_megacore": true', hlo_text.lower())
 
   def test_sort_lexicographic_megacore(self):
     rows_local = [

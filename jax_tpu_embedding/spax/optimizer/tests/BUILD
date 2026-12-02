@@ -25,7 +25,6 @@ tpu_py_strict_test(
     deps = [
         "//jax_tpu_embedding/spax/optimizer",
         "//jax_tpu_embedding/spax/optimizer:base",
-        "//jax_tpu_embedding/spax/primitives",
         "//third_party/jax:tpu_support",
         pypi_requirement("absl/testing:absltest"),
         pypi_requirement("absl/testing:parameterized"),

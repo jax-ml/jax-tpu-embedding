@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-import logging
+"""Verifies 1D and 2D `sc_scatter` execution on TPU SparseCore."""
 
 from absl.testing import absltest
 import jax
@@ -63,7 +63,6 @@ class SCScatterTest(absltest.TestCase):
 
     @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
     def sc_scatter(operand, indices, updates):
-      # Call scatter with frontend attributes
       return sc_scatter_p.bind(
           operand,
           indices,
@@ -82,7 +81,6 @@ class SCScatterTest(absltest.TestCase):
     def scatter_jit_func(operand, indices, updates):
       return jax.shard_map(
           sc_scatter,
-          # tc_scatter,
           mesh=mesh,
           in_specs=(
               jax.sharding.PartitionSpec(),
@@ -99,8 +97,6 @@ class SCScatterTest(absltest.TestCase):
     updates = jax.device_put(updates, updates_sharding)
 
     result = scatter_jit_func(operand, indices, updates)
-    logging.info("result is %s", result)
-    logging.info("expected is %s", expected)
 
     np.testing.assert_allclose(result, expected, rtol=1e-5)
 
@@ -140,7 +136,6 @@ class SCScatterTest(absltest.TestCase):
 
     @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
     def sc_scatter(operand, indices, updates):
-      # Call scatter with frontend attributes
       return sc_scatter_p.bind(
           operand,
           indices,
@@ -175,8 +170,6 @@ class SCScatterTest(absltest.TestCase):
     updates = jax.device_put(updates, updates_sharding)
 
     result = scatter_jit_func(operand, indices, updates)
-    logging.info("result is %s", result)
-    logging.info("expected is %s", expected)
 
     np.testing.assert_allclose(result, expected, rtol=1e-5)
 

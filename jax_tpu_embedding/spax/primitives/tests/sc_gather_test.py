@@ -11,9 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for sc_gather primitive."""
-
-import logging
+"""Verifies 1D and 2D `sc_gather` execution on TPU SparseCore."""
 
 from absl.testing import absltest
 import jax
@@ -39,7 +37,7 @@ class SCGatherTest(absltest.TestCase):
   def test_sc_gather(self):
     """Tests sc_gather primitive."""
     mesh = jax.sharding.Mesh(jax.devices(), axis_names=("i",))
-    # Definining the sharding such that the inputs use T(8) tiling.
+    # Defining the sharding such that the inputs use T(8) tiling.
     operand_sharding = layout.Format(
         layout.Layout(
             major_to_minor=(0, 1),
@@ -58,9 +56,6 @@ class SCGatherTest(absltest.TestCase):
     # Setup dummy data
     operand = jnp.repeat(jnp.arange(128, dtype=jnp.float32), 8).reshape(128, 8)
     indices = jnp.arange(16)
-
-    logging.info("operand is %s", operand)
-    logging.info("indices is %s", indices)
 
     @jax.jit(
         # Ensure the output has T(8) tiling.

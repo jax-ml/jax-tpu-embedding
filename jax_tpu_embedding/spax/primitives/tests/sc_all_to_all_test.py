@@ -11,15 +11,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for sc_all_to_all primitive."""
-
-import functools
+"""Verifies numerical execution and shape validation of `sc_all_to_all`."""
 
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
 from jax.experimental import layout
-from jax.experimental.xla_metadata import set_xla_metadata
+from jax.experimental.scheduling_groups import xla_metadata_call
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 import numpy as np
@@ -71,7 +69,7 @@ class SCAllToAllTest(parameterized.TestCase):
         ])
     )
 
-    @jax.named_call
+    @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
     def sc_all_to_all_fn(operand, starts, limits, dst_offsets):
       return primitives.sc_all_to_all(
           operand,
@@ -83,7 +81,7 @@ class SCAllToAllTest(parameterized.TestCase):
     @jax.jit(out_shardings=operand_sharding)
     def all_to_all_jit_func(operand, starts, limits, dst_offsets):
       return jax.shard_map(
-          functools.partial(sc_all_to_all_fn),
+          sc_all_to_all_fn,
           mesh=mesh,
           in_specs=(
               jax.sharding.PartitionSpec("data"),
@@ -99,8 +97,7 @@ class SCAllToAllTest(parameterized.TestCase):
     dst_offsets = jax.device_put(dst_offsets, metadata_sharding)
     operand = jax.device_put(operand, operand_sharding)
 
-    with set_xla_metadata(_xla_compute_type="sparse"):
-      result = all_to_all_jit_func(operand, starts, limits, dst_offsets)
+    result = all_to_all_jit_func(operand, starts, limits, dst_offsets)
 
     expected = operand_3d.transpose(1, 0, 2).reshape(-1)
     np.testing.assert_array_equal(result, expected)

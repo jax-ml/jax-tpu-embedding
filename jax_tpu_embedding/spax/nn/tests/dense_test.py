@@ -14,7 +14,6 @@
 """Unit tests for DenseLookupStrategy."""
 
 from absl.testing import absltest
-from absl.testing import parameterized
 import jax.numpy as jnp
 from jax_tpu_embedding.spax.nn import sharding
 from jax_tpu_embedding.spax.nn import strategy
@@ -22,7 +21,7 @@ from jax_tpu_embedding.spax.optimizer import sgd
 import numpy as np
 
 
-class DenseLookupStrategyTest(parameterized.TestCase):
+class DenseLookupStrategyTest(absltest.TestCase):
 
   def test_dense_lookup_strategy_local(self):
     strat = strategy.DenseLookupStrategy()

@@ -77,10 +77,10 @@ TensorCore or bounce between host and device inside a step.
     `sc_scatter`) or `PallasServingLookupStrategy` (`kernels.sc_pallas_lookup`),
     which can be mixed per table in a multi-table PyTree lookup.
 *   Sharded lookups and updates (`DenseLookupStrategy`, `RaggedLookupStrategy`,
-    and `DedupedCsrLookupStrategy`) require the flags in `SC_COLLECTIVES_ARGS`
-    (`xla_tpu_sc_enable_collectives_in_tpu_embedding` and
-    `xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer`), both in
-    test `BUILD` targets and in `jax.jit(..., compiler_options=...)`.
+    and `DedupedCsrLookupStrategy`) require
+    `xla_tpu_sc_enable_collectives_in_tpu_embedding` and
+    `xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer` passed
+    via `jax.jit(..., compiler_options=...)`.
 *   Inside `sparse_map_row` callbacks, keep mapped functions pure (no captured
     Python constants), leave unused `(row_idx, nnz)` parameters unread, and mask
     CSR outputs against valid input IDs before reducing (alignment gaps hold
@@ -146,16 +146,18 @@ TensorCore or bounce between host and device inside a step.
     jex.core.Primitive("<op>")` (JAX `lax` style), with private helpers
     `_<op>_abstract_eval`, `_<op>_lowering`, `_<op>_jvp`, and
     `_<op>_transpose_rule`. Use the `sc_` prefix for SparseCore-specific ops
-    (`sc_gather`, `sc_scatter`, `sc_all_to_all`, `sc_coo_to_csr`,
-    `sc_sort_lexicographic`, `sc_bincount`) and keep established HLO custom-call
-    names (`sparse_map_row`, `sparse_iota`, `dynamic_slice_csr`).
+    (`sc_gather`, `sc_scatter`, `sc_sparse_gather`, `sc_all_to_all`,
+    `sc_coo_to_csr`, `sc_sort_lexicographic`, `sc_bincount`) and keep
+    established HLO custom-call names (`sparse_map_row`, `sparse_iota`,
+    `dynamic_slice_csr`).
 *   Strategies are named `<InputFormat>LookupStrategy` (`Dense`, `Ragged`,
     `DedupedCsr`, `Serving`, `PallasServing`). Preserve established stage method
     names and `spax:<n>_<stage>` / `spax:bwd_<n>_<stage>` `named_scope`
     prefixes.
 *   Capacity parameters use `*_per_device`; boolean flags describe behavior
     (`is_univalent`). Avoid version suffixes in file or symbol names. Tests live
-    in `<package>/tests/<module>_test.py`, one test file per module.
+    under `<package>/tests/*_test.py` (typically one test file per module, with
+    separate `*_tpu_test.py` files where CPU and TPU suites are split).
 
 ## Code Style and Minimal Changes
 

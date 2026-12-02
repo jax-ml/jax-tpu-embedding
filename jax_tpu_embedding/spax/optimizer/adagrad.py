@@ -98,16 +98,3 @@ class AdaGrad(FusedOptimizer):
     new_v = state + (grad**2)
     step = self.learning_rate * grad / jnp.sqrt(new_v + self.eps)
     return param - step, new_v
-
-
-def adagrad(
-    learning_rate: float = 0.1,
-    initial_accumulator_value: float = 0.0,
-    eps: float = 1e-7,
-) -> AdaGrad:
-  """Creates an AdaGrad optimizer instance."""
-  return AdaGrad(
-      learning_rate=learning_rate,
-      initial_accumulator_value=initial_accumulator_value,
-      eps=eps,
-  )

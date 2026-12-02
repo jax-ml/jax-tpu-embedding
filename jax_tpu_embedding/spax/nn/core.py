@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Core orchestration engine for SPAX single-table embedding execution."""
+"""Core orchestration engine for SPAX embedding execution."""
 
 from collections.abc import Mapping, Sequence
 import dataclasses

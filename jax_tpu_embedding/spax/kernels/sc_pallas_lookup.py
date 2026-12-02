@@ -21,9 +21,8 @@ single SparseCore Pallas kernel:
 
 1. **Memory Hierarchy (`pltpu.VMEM` == per-tile `TileSPMEM`)**:
    Under `plsc.VectorSubcoreMesh` (`CoreType.SC_VECTOR_SUBCORE`), Pallas maps
-   `pltpu.VMEM` scratch allocations to `TPUMemorySpace.SC_VECTOR_VMEM`, which
-   lowers in Mosaic to SparseCore per-tile scratchpad memory (`TileSPMEM`,
-   memory color 15) rather than TensorCore VMEM or core-shared `SPMEM`. Placing
+   `pltpu.VMEM` scratch allocations to SparseCore per-tile scratchpad memory
+   (`TileSPMEM`) rather than TensorCore VMEM or core-shared `SPMEM`. Placing
    per-subcore scratch buffers (`out_vmem_ref`, `gather_vmem_ref`, `gains_vmem`,
    `counts_vmem`, and index vectors) in private `TileSPMEM` avoids cross-subcore
    `SPMEM` bank contention and satisfies `plsc.addupdate_scatter`'s destination
@@ -92,7 +91,7 @@ sc_pallas_lookup_p.multiple_results = True
 
 
 def _output_dtype(table_dtype: Any, is_univalent: bool) -> Any:
-  """Returns the output activation dtype matching `nn.lookup_serving`."""
+  """Returns the output activation dtype for univalent or pooled lookups."""
   return (
       table_dtype if is_univalent else jnp.result_type(table_dtype, jnp.float32)
   )

@@ -138,7 +138,7 @@ class FTRL(FusedOptimizer):
     else:
       l1_scaled = self.l1_regularization_strength * scale
       if isinstance(l1_scaled, jax.Array) and l1_scaled.ndim == 0:
-        # Broadcast before negation to avoid 0-D negate on SparseCore.
+        # Broadcast scalar threshold to match new_linear before negating.
         l1_scaled = jnp.broadcast_to(l1_scaled, new_linear.shape)
       numerator = jnp.clip(new_linear, -l1_scaled, l1_scaled) - new_linear
 
@@ -214,26 +214,3 @@ class FTRL(FusedOptimizer):
         param, state.accumulator, state.linear, grad
     )
     return new_param, FTRLState(accumulator=new_accum, linear=new_linear)
-
-
-def ftrl(
-    learning_rate: float = 0.1,
-    learning_rate_power: float = -0.5,
-    initial_accumulator_value: float = 0.1,
-    initial_linear_value: float = 0.0,
-    l1_regularization_strength: float = 0.0,
-    l2_regularization_strength: float = 0.0,
-    beta: float = 0.0,
-    multiply_linear_by_learning_rate: bool = False,
-) -> FTRL:
-  """Creates an FTRL optimizer instance."""
-  return FTRL(
-      learning_rate=learning_rate,
-      learning_rate_power=learning_rate_power,
-      initial_accumulator_value=initial_accumulator_value,
-      initial_linear_value=initial_linear_value,
-      l1_regularization_strength=l1_regularization_strength,
-      l2_regularization_strength=l2_regularization_strength,
-      beta=beta,
-      multiply_linear_by_learning_rate=multiply_linear_by_learning_rate,
-  )

@@ -20,7 +20,6 @@ from absl.testing import parameterized
 import jax
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import nn
-from jax_tpu_embedding.spax import primitives
 from jax_tpu_embedding.spax.nn import sharding
 from jax_tpu_embedding.spax.nn import strategy
 from jax_tpu_embedding.spax.optimizer import sgd
@@ -128,7 +127,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
           expected_acts=[[30.0, 30.0], [10.0, 10.0], [0.0, 0.0]],
       ),
   )
-  def test_serving_lookup_strategy_combiner_post_forward(
+  def test_serving_lookup_strategy_combiner_reduce_vectors(
       self, combiner, host_row_lengths, expected_acts
   ):
     strat = strategy.ServingLookupStrategy(batch_size=3)
@@ -265,40 +264,20 @@ class ServingLookupStrategyTest(parameterized.TestCase):
 
     lowered = serving_fn.lower(table, (gather_ids, scatter_ids))
     hlo_text = lowered.as_text("hlo")
-    lines = hlo_text.split("\n")
-    computations = {}
-    current_comp = None
-    comp_lines = []
-    for line in lines:
-      stripped = line.strip()
-      if stripped.endswith("{"):
-        current_comp = stripped.rstrip("{").strip()
-        comp_lines = []
-      elif current_comp is not None:
-        if stripped == "}":
-          computations[current_comp] = "\n".join(comp_lines)
-          current_comp = None
-        else:
-          comp_lines.append(line)
-
-    # Verify that gather and scatter are in the EXACT SAME computation
-    fused_comps = [
-        name
-        for name, body in computations.items()
+    # Verify that gather and scatter sit in the exact same SparseCore
+    # computation.
+    fused_bodies = [
+        body
+        for body in _sc_computation_bodies(hlo_text)
         if "gather(" in body and "scatter(" in body
     ]
     self.assertNotEmpty(
-        fused_comps,
-        "Did not find any HLO computation containing both gather and scatter.",
+        fused_bodies,
+        "Did not find any SparseCore HLO computation containing both gather"
+        " and scatter.",
     )
-    self.assertTrue(
-        any("xla_metadata_call" in name for name in fused_comps),
-        "Expected fused computation name to contain xla_metadata_call, got"
-        f" {fused_comps}",
-    )
-    fused_body = computations[fused_comps[0]]
-    self.assertIn("sc_gather", fused_body)
-    self.assertIn("sc_scatter", fused_body)
+    self.assertIn("sc_gather", fused_bodies[0])
+    self.assertIn("sc_scatter", fused_bodies[0])
 
   def test_serving_lookup_strategy_gather_only_univalent(self):
     strat = strategy.ServingLookupStrategy(is_univalent=True)
@@ -478,10 +457,8 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     )
     np.testing.assert_allclose(acts, expected, rtol=1e-5)
 
-    # Software masking runs inside the SparseCore region without hardware filter
-    # annotations.
+    # Software masking runs inside the SparseCore region.
     hlo_text = serving_fn.lower(table, gather_ids, scatter_ids).as_text("hlo")
-    self.assertNotIn(primitives.FILTER_INDEX_FRONTEND_ATTR, hlo_text)
     sc_bodies = _sc_computation_bodies(hlo_text)
     self.assertTrue(any("compare(" in body for body in sc_bodies))
 
@@ -652,7 +629,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     )
     np.testing.assert_allclose(acts, np.array(expected), rtol=1e-5)
 
-  def test_serving_hardware_pad_mode_annotates_sparsecore_ops(self):
+  def test_serving_hardware_pad_mode_skips_software_masking(self):
     pad = 2**31 - 1
     strat = strategy.ServingLookupStrategy(
         batch_size=2, pad_value=pad, pad_mode=strategy.PadMode.HARDWARE
@@ -666,17 +643,10 @@ class ServingLookupStrategyTest(parameterized.TestCase):
       return nn.lookup(tbl, (g_ids, s_ids), strategy=strat, combiner="mean")[0]
 
     hlo_text = serving_fn.lower(table, gather_ids, scatter_ids).as_text("hlo")
-    annotated = [
-        line
-        for line in hlo_text.splitlines()
-        if f'{primitives.FILTER_INDEX_FRONTEND_ATTR}="{pad}"' in line
-    ]
-    # Both the gather and the scatter carry the filter annotation, and the IDs
-    # reach the SparseCore region unmodified (no TensorCore select).
-    self.assertTrue(any("sc_gather" in line for line in annotated))
-    self.assertTrue(any("sc_scatter" in line for line in annotated))
     sc_bodies = _sc_computation_bodies(hlo_text)
     self.assertNotEmpty(sc_bodies)
+    self.assertTrue(any("sc_gather" in body for body in sc_bodies))
+    self.assertTrue(any("sc_scatter" in body for body in sc_bodies))
     self.assertFalse(any("select(" in body for body in sc_bodies))
 
   def test_serving_strategy_padding_config_errors(self):

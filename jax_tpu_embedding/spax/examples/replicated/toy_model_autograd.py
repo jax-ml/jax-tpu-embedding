@@ -14,6 +14,7 @@
 """Toy replicated autograd embedding model for SPAX."""
 
 from absl import app
+from absl import logging
 import jax
 from jax.experimental import layout
 import jax.numpy as jnp
@@ -100,7 +101,7 @@ def main(argv):
 
     return new_t1, new_t2, new_t3, new_os1, new_os2, new_os3, loss_val, new_key
 
-  print(f"Starting {num_steps} training steps...")
+  logging.info("Starting %d training steps...", num_steps)
   t1, t2, t3 = embedding_table1, embedding_table2, embedding_table3
   os1, os2, os3 = opt_state1, opt_state2, opt_state3
   curr_key = key
@@ -109,7 +110,7 @@ def main(argv):
     t1, t2, t3, os1, os2, os3, loss_val, curr_key = train_step(
         t1, t2, t3, os1, os2, os3, curr_key
     )
-    print(f"Step {step}: Loss = {loss_val:.6f}")
+    logging.info("Step %d: Loss = %.6f", step, float(loss_val))
 
 
 if __name__ == "__main__":

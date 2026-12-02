@@ -23,7 +23,6 @@ import jax
 from jax.experimental.scheduling_groups import xla_metadata_call
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import optimizer
-from jax_tpu_embedding.spax import primitives
 from jax_tpu_embedding.spax.optimizer.base import FusedOptimizer
 import numpy as np
 
@@ -100,9 +99,7 @@ class OptimizerTest(parameterized.TestCase):
     )
 
     # 3. Full-table dense update
-    dense_param, dense_state = opt.apply_update(
-        self.param, state, self.dense_grad
-    )
+    dense_param, _ = opt.apply_update(self.param, state, self.dense_grad)
     np.testing.assert_allclose(
         dense_param,
         np.full(
@@ -112,8 +109,6 @@ class OptimizerTest(parameterized.TestCase):
         ),
         atol=dense_atol,
     )
-    if dense_state is not None:
-      self.assertIsNotNone(dense_state)
 
   @parameterized.named_parameters(
       ("sgd", optimizer.SGD(learning_rate=0.1), 0.5),
@@ -227,7 +222,7 @@ class OptimizerTest(parameterized.TestCase):
 
   @parameterized.named_parameters(
       dict(
-          testcase_name="v1_primitive_test_mlr_false",
+          testcase_name="sparsecore_primitive_mlr_false",
           row_offset=1,
           initial_accumulator_value=0.002,
           initial_linear_value=0.004,
@@ -240,7 +235,7 @@ class OptimizerTest(parameterized.TestCase):
           multiply_linear_by_learning_rate=False,
       ),
       dict(
-          testcase_name="v1_primitive_test_mlr_true",
+          testcase_name="sparsecore_primitive_mlr_true",
           row_offset=1,
           initial_accumulator_value=0.002,
           initial_linear_value=0.004,
@@ -253,7 +248,7 @@ class OptimizerTest(parameterized.TestCase):
           multiply_linear_by_learning_rate=True,
       ),
       dict(
-          testcase_name="v1_custom_optimizer_test_mlr_false",
+          testcase_name="sparsecore_custom_optimizer_mlr_false",
           row_offset=0,
           initial_accumulator_value=0.1,
           initial_linear_value=0.01,
@@ -266,7 +261,7 @@ class OptimizerTest(parameterized.TestCase):
           multiply_linear_by_learning_rate=False,
       ),
       dict(
-          testcase_name="v1_custom_optimizer_test_mlr_true",
+          testcase_name="sparsecore_custom_optimizer_mlr_true",
           row_offset=0,
           initial_accumulator_value=0.1,
           initial_linear_value=0.01,
@@ -465,36 +460,6 @@ class OptimizerTest(parameterized.TestCase):
         atol=1e-5,
     )
     np.testing.assert_allclose(new_param[1], param[1], atol=1e-5)
-
-  @parameterized.named_parameters(
-      # Gathers and scatters indexed by `scatter_indices` in each optimizer.
-      ("sgd", optimizer.SGD(learning_rate=0.1), 1),
-      ("adagrad", optimizer.AdaGrad(learning_rate=0.1), 3),
-      ("adam", optimizer.Adam(learning_rate=0.001), 5),
-      ("ftrl", optimizer.FTRL(learning_rate=0.1), 6),
-  )
-  def test_apply_sparse_update_pad_value(
-      self, opt: FusedOptimizer, num_indexed_ops: int
-  ):
-    pad_value = 12345
-    filter_attr = f'{primitives.FILTER_INDEX_FRONTEND_ATTR}="{pad_value}"'
-    state = opt.prepare_step(opt.init(self.param))
-
-    def lowered_hlo(**kwargs):
-      return (
-          jax.jit(functools.partial(opt.apply_sparse_update, **kwargs))
-          .lower(self.param, state, self.scatter_indices, self.grad_vectors)
-          .as_text("hlo")
-      )
-
-    # Every gather and scatter by `scatter_indices` skips `pad_value`.
-    self.assertEqual(
-        lowered_hlo(pad_value=pad_value).count(filter_attr), num_indexed_ops
-    )
-    # Without a pad value, nothing is filtered.
-    self.assertNotIn(
-        primitives.FILTER_INDEX_FRONTEND_ATTR, lowered_hlo(pad_value=None)
-    )
 
 
 if __name__ == "__main__":

@@ -42,7 +42,6 @@ def sparse_map_row(
     max_non_zeroes_per_row: int | None = None,
     output_format: Literal["csr", "ell"] = "csr",
     pad_value: int = _INT32_MAX,
-    extra_backend_configs: dict[str, Any] | None = None,
 ) -> Any:
   """Applies a generic custom function to each row of a sparse matrix in CSR format.
 
@@ -59,15 +58,14 @@ def sparse_map_row(
       bound. Rows holding more elements are truncated.
     output_format: `"csr"` lays the outputs of `f` out like the input columns,
       so each has the input column shape and shares the input row pointers.
-      `"ell"` stores row `i`'s outputs in row `i` of `[num_rows, ...]` tables
-      (XLA ELL format), whose leading output dimension bounds the elements per
-      row; the row sizes replace the row pointers and are the number of elements
-      the scatter producing `f`'s first output wrote (or the input row size when
-      it is not a scatter).
+      `"ell"` stores row `i`'s outputs in row `i` of `[num_rows, ...]` tables,
+      whose leading output dimension bounds the elements per row; the row sizes
+      replace the row pointers and are the number of elements the scatter
+      producing `f`'s first output wrote (or the input row size when it is not a
+      scatter).
     pad_value: Sentinel integer written by `SparseMapRow` into the padded tail
       of each row's `cols` (and into the alignment gap of 1D integer CSR
       outputs). Defaults to `INT32_MAX` (`2147483647`).
-    extra_backend_configs: Extra backend configurations as a dictionary.
 
   Returns:
     A tuple containing:
@@ -110,10 +108,6 @@ def sparse_map_row(
 
   closed_jaxpr = jax.make_jaxpr(f)(*structs)
 
-  backend_configs = (
-      json.dumps(extra_backend_configs) if extra_backend_configs else None
-  )
-
   return sparse_map_row_p.bind(
       *csr_args,
       *dense_args,
@@ -124,7 +118,6 @@ def sparse_map_row(
       max_non_zeroes_per_row=max_non_zeroes_per_row,
       output_format=output_format,
       pad_value=int(pad_value),
-      extra_backend_configs=backend_configs,
   )
 
 
@@ -136,11 +129,9 @@ def _sparse_map_row_abstract_eval(
     max_non_zeroes_per_row,
     output_format: Literal["csr", "ell"] = "csr",
     pad_value: int = _INT32_MAX,
-    extra_backend_configs=None,
 ):
   """Evaluates abstract output shapes and dtypes for `sparse_map_row`."""
-  del num_consts, csr_lengths, max_non_zeroes_per_row
-  del pad_value, extra_backend_configs
+  del num_consts, csr_lengths, max_non_zeroes_per_row, pad_value
   row_ptrs, cols = args[0], args[1]
   if output_format == "ell":
     # One `f` output per row.
@@ -170,10 +161,9 @@ def _sparse_map_row_lowering(
     max_non_zeroes_per_row,
     output_format: Literal["csr", "ell"] = "csr",
     pad_value: int = _INT32_MAX,
-    extra_backend_configs=None,
 ):
   """Lowers the sparse_map_row primitive to MLIR."""
-  del output_format  # XLA infers ELL from the rank-2 columns output.
+  del output_format  # ELL is inferred from the rank-2 columns output.
   result_types = [
       mlir.aval_to_ir_type(ctx.module_context, out) for out in ctx.avals_out
   ]
@@ -197,9 +187,6 @@ def _sparse_map_row_lowering(
           "result_row_pointer_op_index": 0,
       },
   }
-
-  if extra_backend_configs:
-    backend_config.update(json.loads(extra_backend_configs))
 
   computation_name = f"sparse_map_row_wrapper_{id(jaxpr)}"
 

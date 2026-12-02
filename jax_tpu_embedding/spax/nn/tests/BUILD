@@ -64,7 +64,6 @@ py_test(
         "//jax_tpu_embedding/spax/nn:strategy",
         "//jax_tpu_embedding/spax/optimizer:sgd",
         pypi_requirement("absl/testing:absltest"),
-        pypi_requirement("absl/testing:parameterized"),
         pypi_requirement("jax"),
         pypi_requirement("numpy"),
     ],
@@ -79,7 +78,6 @@ py_test(
         "//jax_tpu_embedding/spax/nn:strategy",
         "//jax_tpu_embedding/spax/optimizer:sgd",
         pypi_requirement("absl/testing:absltest"),
-        pypi_requirement("absl/testing:parameterized"),
         pypi_requirement("jax"),
         pypi_requirement("numpy"),
     ],
@@ -110,7 +108,6 @@ py_test(
         "//jax_tpu_embedding/spax/nn:sharding",
         "//jax_tpu_embedding/spax/nn:strategy",
         "//jax_tpu_embedding/spax/optimizer:sgd",
-        "//jax_tpu_embedding/spax/primitives",
         pypi_requirement("absl/testing:absltest"),
         pypi_requirement("absl/testing:parameterized"),
         pypi_requirement("jax"),
@@ -203,19 +200,13 @@ py_test(
     ],
 )
 
-# XLA flags required for sharded SparseCore collectives.
-SC_COLLECTIVES_ARGS = [
-    "--xla_tpu_sc_enable_collectives_in_tpu_embedding=true",
-    "--xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer=true",
-]
-
 tpu_py_strict_test(
     name = "sharded_embedding_test",
     srcs = ["sharded_embedding_test.py"],
-    args = SC_COLLECTIVES_ARGS,
     deps = [
         "//jax_tpu_embedding/spax/nn",
         "//jax_tpu_embedding/spax/optimizer",
+        "//jax_tpu_embedding/spax/testing",
         "//third_party/jax:tpu_support",
         pypi_requirement("absl/testing:absltest"),
         pypi_requirement("jax"),
@@ -228,7 +219,6 @@ tpu_py_strict_test(
 tpu_py_strict_test(
     name = "sparse_map_embedding_test",
     srcs = ["sparse_map_embedding_test.py"],
-    args = SC_COLLECTIVES_ARGS,
     # Each case compiles a sharded CSR lookup or update (~15-30 s); sharding
     # keeps every shard well under the default test timeout.
     shard_count = 4,
@@ -236,6 +226,7 @@ tpu_py_strict_test(
         "//jax_tpu_embedding/spax/examples/sharded:toy_model_sharded_sparse_map_row",
         "//jax_tpu_embedding/spax/nn",
         "//jax_tpu_embedding/spax/optimizer",
+        "//jax_tpu_embedding/spax/testing",
         "//third_party/jax:tpu_support",
         pypi_requirement("absl/testing:absltest"),
         pypi_requirement("absl/testing:parameterized"),

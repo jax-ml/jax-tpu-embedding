@@ -75,8 +75,3 @@ class SGD(FusedOptimizer):
   ) -> tuple[jax.Array, Any]:
     """Dense full-table SGD update."""
     return param - self.learning_rate * grad, state
-
-
-def sgd(learning_rate: float = 0.1) -> SGD:
-  """Creates an SGD optimizer instance."""
-  return SGD(learning_rate=learning_rate)

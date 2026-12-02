@@ -1,6 +1,6 @@
-# Spax (SparseCore API V2)
+# SPAX (SparseCore API for JAX)
 
-Spax provides low-level JAX primitives and high-level embedding, optimizer, and
+SPAX provides low-level JAX primitives and high-level embedding, optimizer, and
 distributed layers for interacting with SparseCore on TPUs. It offers
 flexibility and granular control over SparseCore execution in JAX.
 
@@ -8,20 +8,23 @@ flexibility and granular control over SparseCore execution in JAX.
 
 *   **`primitives/`**: Low-level JAX primitives targeting SparseCore
     (`sc_gather`, `sc_sparse_gather`, `sc_scatter`, `sc_bincount`,
-    `sc_all_to_all`, `sparse_map_row`, `sparse_iota`, `dynamic_slice_csr`).
+    `sc_all_to_all`, `sc_coo_to_csr`, `sc_sort_lexicographic`,
+    `sparse_map_row`, `sparse_iota`, `dynamic_slice_csr`, `bounded_shape`).
 *   **`kernels/`**: Fused Pallas SparseCore kernels (`sc_pallas_lookup`).
 *   **[`nn/`](nn/README.md)**: High-level embedding operations (`core`,
-    `strategy`, `sharding`, `collectives`, `sc_region`) featuring the 5-stage
-    `LookupStrategy` pipeline aligned with XLA SparseCore decomposition. See
-    [`nn/README.md`](nn/README.md) for choosing a built-in strategy or defining
-    a custom `LookupStrategy`.
+    `strategy`, `combiner`, `sharding`, `collectives`, `sc_region`) featuring
+    the 5-stage `LookupStrategy` pipeline aligned with XLA SparseCore
+    decomposition. See [`nn/README.md`](nn/README.md) for choosing a built-in
+    strategy or defining a custom `LookupStrategy`.
 *   **`optimizer/`**: SparseCore-optimized optimizers implementing the
     `FusedOptimizer` protocol (`SGD`, `AdaGrad`, `Adam`, `FTRL`).
-* **`testing/`**: Test utilities and TPU mesh helper fixtures (`test_util`).
-* **`examples/`**:
-  * **`replicated/`**: Single-device/replicated embedding lookups and
-    auto/manual differentiation examples.
-  * **`sharded/`**: Multi-device SPMD distributed embedding table examples.
+*   **`testing/`**: Test utilities and serving/mesh fixtures (`test_util`,
+    `serving_fixtures`).
+*   **`benchmarks/`**: Serving lookup benchmarks (`serving_bench`).
+*   **`examples/`**:
+    *   **`replicated/`**: Single-device/replicated embedding lookups and
+        auto/manual differentiation examples.
+    *   **`sharded/`**: Multi-device SPMD distributed embedding table examples.
 
 -----
 

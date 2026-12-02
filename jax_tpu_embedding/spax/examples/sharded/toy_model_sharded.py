@@ -64,13 +64,10 @@ def main(argv):
       minval=0,
       maxval=vocab_size,
   )
-  logging.info("raw_indices: %s", raw_indices)
 
   lookup_indices = sort_indices_by_target_device(
       raw_indices, vocab_size, num_devices
   )
-  logging.info("lookup_indices: %s", lookup_indices)
-  logging.info("embedding_table: %s", embedding_table)
 
   # SparseCore setup
   devices = np.array(jax.devices()).reshape(-1, 1)
@@ -108,7 +105,7 @@ def main(argv):
           ),
       },
   )
-  def train_step(embedding_table, opt_state, key):
+  def train_step(embedding_table, opt_state):
     acts, residuals = nn.lookup(
         embedding_table,
         lookup_indices,
@@ -132,24 +129,16 @@ def main(argv):
         residuals=residuals,
     )
 
-    return new_table, new_opt_state, loss, key
+    return new_table, new_opt_state, loss
 
-  print(f"Starting {num_steps} training steps...")
-
-  try:
-    print("Lowering train_step...")
-    lowered = train_step.lower(embedding_table, opt_state, k_indices)
-    print("Lowering successful. Lowered StableHLO:")
-    print(lowered.as_text())
-  except RuntimeError as e:
-    print("Lowering failed:", e)
+  logging.info("Starting %d training steps...", num_steps)
 
   for step in range(num_steps):
-    embedding_table, opt_state, loss_val, k_indices = train_step(
-        embedding_table, opt_state, k_indices
+    embedding_table, opt_state, loss_val = train_step(
+        embedding_table, opt_state
     )
     if step % 10 == 0:
-      print(f"Step {step}: Loss = {loss_val:.6f}")
+      logging.info("Step %d: Loss = %.6f", step, float(loss_val))
 
 
 if __name__ == "__main__":

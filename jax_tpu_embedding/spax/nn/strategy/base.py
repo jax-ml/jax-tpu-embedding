@@ -42,7 +42,8 @@ class PreparedInputs:
     indices: Normalized lookup IDs, in each strategy's canonical stored form.
       Dense flattens to a `[N]` array; ragged normalizes `(values, row_splits)`
       to `(values, row_lengths)`; CSR and serving store the caller's tuple
-      unchanged. See `RawInputs` for the accepted input forms.
+      unchanged (`PallasServingLookupStrategy` normalizes `row_lengths` to
+      `row_splits`). See `RawInputs` for the accepted input forms.
     segment_ids: `[N]` mapping from each lookup to its output row `[0, B)`, or
       `None` when not needed (1D dense, CSR, serving).
     init_buf: Pre-allocated `[B, D]` zero buffer for pooling scatter, or `None`
@@ -72,14 +73,9 @@ class StrategyContext:
       MEAN/SQRTN combiners, or `None` for fixed-valency dense/serving
       strategies.
     gains: `[N]` optional per-lookup weights, or `None` for unweighted lookups.
-    row_ptrs: `[num_shards]` per-shard end offsets of the real data in the ID
-      buffer (row `i` starts at the previous end rounded up to the
-      `sc_sparse_gather` row alignment), or `None` for non-CSR strategies.
     rev_idx: `[N]` global reverse index mapping each lookup to the row of its
       deduplicated vector in the packed stage 4 output (padding is the
       strategy's `pad_value`), or `None` for non-CSR strategies.
-    unique_ids: Deduplicated IDs sent to shard owners, or `None` when CSR
-      deduplication is not used.
     send_counts: `[num_shards]` number of deduplicated IDs sent to each shard,
       or `None` for non-CSR strategies.
     scatter_ids: `[N]` destination row per lookup for serving pooling scatter,
@@ -94,9 +90,7 @@ class StrategyContext:
   gains: jax.Array | None = None
 
   # Hardware CSR deduplication (CSR)
-  row_ptrs: jax.Array | None = None
   rev_idx: jax.Array | None = None
-  unique_ids: jax.Array | None = None
   send_counts: jax.Array | None = None
 
   # Serving scatter routing (Serving)
@@ -224,8 +218,9 @@ class LookupStrategy(abc.ABC):
         an already-normalized `PreparedInputs` instance (returned as-is).
       embedding_dim: Embedding dimension for pre-allocating `init_buf`. Can be
         `None` when `init_buf` pre-allocation is not needed—such as during
-        univalent (1D) dense lookups, gather-only serving (`scatter_ids is
-        None`), or standalone `partition_and_sort_ids` unit tests.
+        univalent (1D) dense lookups, gather-only serving (when `scatter_ids`,
+        `row_lengths`, and `row_splits` are all `None`), or standalone
+        `partition_and_sort_ids` unit tests.
       dtype: Tensor dtype for pre-allocating `init_buf`. Can be `None` whenever
         `init_buf` pre-allocation is not needed (same cases as `embedding_dim`).
 
@@ -246,9 +241,8 @@ class LookupStrategy(abc.ABC):
   ) -> PreparedInputs:
     """Prepares input metadata and pre-step hooks for backward execution.
 
-    Strategies can override this method to perform input normalization and
-    TensorCore backward pre-step hooks (e.g. gradient preconditioning) before
-    invoking the SparseCore backward pipeline.
+    Strategies can override this method to normalize inputs and perform optional
+    TensorCore pre-step work before invoking the SparseCore backward pipeline.
 
     Args:
       inputs: Raw query inputs (dense tensor, ragged tuple, CSR tuple, etc.), or
@@ -303,10 +297,10 @@ class LookupStrategy(abc.ABC):
         `prepare_backward`.
       vocab_size: Total vocabulary size of the embedding table. Can be `None`
         when `num_shards` is `None` or `1` (single-shard execution in
-        `DenseLookupStrategy`), or for local-only strategies
-        (`ServingLookupStrategy`) that do not partition IDs across shards;
-        required whenever `num_shards > 1` (and by `RaggedLookupStrategy` /
-        `DedupedCsrLookupStrategy`).
+        `DenseLookupStrategy`), for local-only strategies
+        (`ServingLookupStrategy`), or for `DedupedCsrLookupStrategy` (which
+        receives pre-partitioned local IDs); required whenever `num_shards > 1`
+        in `DenseLookupStrategy` and always required by `RaggedLookupStrategy`.
       num_shards: Number of shards the table is partitioned across. Can be
         `None` for single-shard / unsharded execution (defaults to `1`, skipping
         shard partitioning and sorting) or for local-only strategies
