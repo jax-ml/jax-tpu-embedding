@@ -75,6 +75,22 @@ final size per SparseCore is ``suggested_coo_buffer_size_per_sc`` (and
     for performance. Downstream operations and tests must bound traversal via
     ``row_pointers``.
 
+.. note::
+
+    **Megacore CSR (``enable_megacore_csr=True``):** Limits and buffer sizing
+    operate at the chip (device) level rather than per SparseCore:
+
+    * In ``MinibatchingMode.DISABLED``, each destination device row is bounded
+      by ``max_ids_per_partition * num_sc_per_device`` and
+      ``max_unique_ids_per_partition * num_sc_per_device``.
+    * In ``MinibatchingMode.DEVICE``, aggregate per-device limits apply
+      (see :doc:`Minibatching <advanced/minibatching>`).
+    * Unlike per-SparseCore CSR, inter-row alignment gaps and trailing COO
+      buffer slots are explicitly padded with ``(INT32_MAX, INT32_MAX, 0.0)``
+      rather than left uninitialized, and buffer sizing reserves per-device
+      alignment headroom (``+ global_device_count * hbm_word_size_in_4b``,
+      minimum ``256``, aligned to ``128``).
+
 Choosing a value for the parameters
 -----------------------------------
 

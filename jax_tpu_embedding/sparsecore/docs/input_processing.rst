@@ -55,6 +55,28 @@ end.
 To optimize for memory, it is thus important to utilize the
 ``suggested_coo_buffer_size_per_device`` FDO parameter.
 
+Megacore (Chip-Level) CSR Format
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+When ``enable_megacore_csr=True`` is set on ``FeatureMetadataInStack`` (see
+the reference implementation in
+``jax_tpu_embedding.sparsecore.lib.core.input_preprocessing_megacore``), host
+preprocessing merges all local SparseCores on a device into a single
+chip-level CSR buffer instead of one buffer per SparseCore:
+
+* ``row_pointers`` has one entry per destination device
+  (``global_device_count``, padded to ``hbm_word_size_in_4b``). Row ``i``
+  covers ``[round_up(row_pointers[i - 1], hbm_word_size_in_4b),
+  row_pointers[i])``.
+* Embedding IDs are linearized across destination SparseCores as
+  ``dest_sc * rows_per_sc + emb_id`` (requiring ``max_col_id`` when
+  ``num_sc_per_device > 1``), and sample IDs index the full device batch.
+* Inter-row alignment gaps and trailing buffer capacity past the last aligned
+  row are padded with ``(INT32_MAX, INT32_MAX, 0.0)`` so device consumers can
+  scan or sort the whole COO buffer safely.
+* Only single-minibatch modes (``DISABLED`` and ``DEVICE``) are supported;
+  ``HOST`` minibatching is rejected.
+
 Algorithm
 ^^^^^^^^^
 
