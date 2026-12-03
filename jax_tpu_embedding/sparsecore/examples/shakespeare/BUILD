@@ -58,7 +58,6 @@ py_binary(
         # TPU chip configuration,
     ],
     main = "jax_sc_shakespeare_jit.py",
-    tags = ["oss_exclude"],
     type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:config",
@@ -90,9 +89,6 @@ tpu_py_strict_test(
         # "--vmodule=jax_sc_shakespeare_pipelined_jit_test=1",
     ],
     main = "jax_sc_shakespeare_pipelined_jit_test.py",
-    tags = [
-        "requires-net:external",  # For xprof uploading.
-    ],
     deps = [
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:config",
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:model",
@@ -272,7 +268,6 @@ py_binary(
         # TPU chip configuration,
     ],
     main = "jax_sc_shakespeare_jit_flax_nnx.py",
-    tags = ["oss_exclude"],
     type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:config",

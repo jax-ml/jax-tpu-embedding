@@ -68,7 +68,7 @@ jobs:
       - name: Build all targets
         run: |
           export HERMETIC_PYTHON_VERSION=3.12
-          bazel build --config=public_cache //... --build_tag_filters=-oss_exclude
+          bazel build --config=public_cache //...
 
       - name: Build wheel
         run: |
