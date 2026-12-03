@@ -26,6 +26,11 @@ dependencies = [
 # `version` is set by setuptools to use `jax_tpu_embedding.sparsecore.__version__`.
 dynamic = ["version"]
 
+[project.optional-dependencies]
+spax = [
+    'jax >= 0.12.0',
+]
+
 [project.urls]
 homepage = "https://github.com/jax-ml/jax-tpu-embedding"
 repository = "https://github.com/jax-ml/jax-tpu-embedding"

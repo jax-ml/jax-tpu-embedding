@@ -248,6 +248,10 @@ class PallasServingTest(parameterized.TestCase):
     self.assertIn('inlineable="false"', lowered_hlo)
 
   def test_multi_platform_export_cpu_and_tpu(self) -> None:
+    if jax.__version_info__ < (0, 12, 0):
+      self.skipTest(
+          "SparseCore Pallas async_copy(sem=None) requires jax >= 0.12.0."
+      )
     table = jnp.ones((32, 128), dtype=jnp.bfloat16)
     ids = jnp.arange(16, dtype=jnp.int32)
     splits = jnp.arange(0, 17, dtype=jnp.int32)

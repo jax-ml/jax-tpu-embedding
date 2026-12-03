@@ -34,6 +34,7 @@ py_binary(
     ],
     deps = [
         "//jax_tpu_embedding/sparsecore",
+        "//jax_tpu_embedding/spax:spax_lib",
         requirement("absl_py"),
         requirement("auditwheel"),
         requirement("build"),
