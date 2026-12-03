@@ -15,6 +15,7 @@
 
 from collections.abc import Callable
 import functools
+import gc
 import math
 import os
 import shutil
@@ -63,11 +64,41 @@ def _skip_if_insufficient_hbm(
     )
 
 
+def _compressible_row_initializer(
+    rng: jax.Array,
+    shape: tuple[int, ...],
+    dtype: jax.typing.DTypeLike = jnp.float32,
+) -> jax.Array:
+  """Initializes each row with a distinct value broadcast across columns.
+
+  Broadcasting a per-row value across the embedding dimension preserves unique
+  values across rows and shards while keeping the zstd-compressed checkpoint
+  small in temporary memory-backed storage.
+
+  Args:
+    rng: PRNG key for a per-shard offset.
+    shape: Target `(rows, embedding_dim)` array shape.
+    dtype: Target floating-point dtype.
+
+  Returns:
+    Array of shape `shape` with unique per-row values broadcast across columns.
+  """
+  shard_offset = jax.random.uniform(
+      rng, (), dtype=dtype, minval=0.0, maxval=0.5
+  )
+  row_vals = (
+      jnp.arange(shape[0], dtype=dtype) / jnp.asarray(shape[0], dtype=dtype)
+      + shard_offset
+  )
+  return jnp.broadcast_to(row_vals[:, None], shape)
+
+
 def _make_table_and_inputs(
     devices: list[jax.Device],
     rows_per_device: int,
     optimizer: embedding_spec.OptimizerSpec,
     seed: int = 0,
+    initializer: embedding_spec.CallableTableInitializer | None = None,
 ) -> tuple[
     Mesh,
     dict[str, embedding_spec.FeatureSpec],
@@ -94,7 +125,11 @@ def _make_table_and_inputs(
   table_spec = embedding_spec.TableSpec(
       vocabulary_size=rows_per_device * num_devices,
       embedding_dim=_EMBEDDING_DIM,
-      initializer=jax.nn.initializers.uniform(scale=1.0),
+      initializer=(
+          initializer
+          if initializer is not None
+          else jax.nn.initializers.uniform(scale=1.0)
+      ),
       optimizer=optimizer,
       combiner="sum",
       name="t",
@@ -385,7 +420,13 @@ class LargeTableTest(parameterized.TestCase):
 
     optimizer = embedding_spec.SGDOptimizerSpec(learning_rate=_LEARNING_RATE)
     mesh, feature_specs, preprocessed_inputs, embedding_variables, rows = (
-        _make_table_and_inputs(devices, rows_per_device, optimizer, seed=0)
+        _make_table_and_inputs(
+            devices,
+            rows_per_device,
+            optimizer,
+            seed=0,
+            initializer=_compressible_row_initializer,
+        )
     )
     _, grad_fn = _make_forward_and_grad_fns(
         mesh, feature_specs, embedding_variables
@@ -418,13 +459,16 @@ class LargeTableTest(parameterized.TestCase):
       checkpointer.save(
           ckpt_path, args=ocp.args.StandardSave(embedding_variables)
       )
-      del embedding_variables, table
+    del embedding_variables, table
+    gc.collect()
+    with ocp.Checkpointer(ocp.StandardCheckpointHandler()) as checkpointer:
       restored = checkpointer.restore(
           ckpt_path,
           args=ocp.args.StandardRestore(
               item=abstract_vars, support_layout=True
           ),
       )
+    shutil.rmtree(ckpt_path)
 
     restored_table = restored["t"].table
     expected_format = utils.embedding_table_format(mesh, P("x", None))
