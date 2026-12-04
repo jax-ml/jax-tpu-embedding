@@ -25,7 +25,6 @@ py_library(
     type_checking = True,
     visibility = ["//visibility:public"],
     deps = [
-        ":bounded_shape",
         ":dynamic_slice_csr",
         ":sc_all_to_all",
         ":sc_bincount",

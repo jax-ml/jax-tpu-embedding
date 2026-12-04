@@ -45,36 +45,36 @@ def sc_sort_lexicographic(
     enable_megacore: bool = False,
     unroll_factor: int = 2,
 ) -> tuple[jax.Array, ...]:
-  """Sorts elements within each CSR row stably by `col_ids` on SparseCore.
+  """Sorts elements within each CSR row stably by ``col_ids`` on SparseCore.
 
-  Emits the `SortLexicographic` SparseCore custom call. Each row `row_idx` in
-  `[0, num_rows)` starts at `0` (for `row_idx == 0`) or
-  `(row_pointers[row_idx - 1] + 7) & ~7` (for `row_idx > 0` when
-  `is_input_padded=True`) and ends at `row_pointers[row_idx]`. Because
-  `SortLexicographic` uses a stable radix sort, payload elements in `*values`
-  (such as `sample_ids` and `gains`) preserve their relative order for identical
-  `col_ids`.
+  Emits the ``SortLexicographic`` SparseCore custom call. Each row ``row_idx``
+  in ``[0, num_rows)`` starts at ``0`` (for ``row_idx == 0``) or
+  ``(row_pointers[row_idx - 1] + 7) & ~7`` (for ``row_idx > 0`` when
+  ``is_input_padded=True``) and ends at ``row_pointers[row_idx]``. Because
+  ``SortLexicographic`` uses a stable radix sort, payload elements in
+  ``*values`` (such as ``sample_ids`` and ``gains``) preserve their relative
+  order for identical ``col_ids``.
 
   Args:
     row_pointers: Unpadded end offsets of each row (as returned by
-      `sc_coo_to_csr`), with shape `(padded_row_count,)`.
+      ``sc_coo_to_csr``), with shape ``(padded_row_count,)``.
     col_ids: Column/local IDs to sort by within each row.
-    *values: Additional payload arrays of the same length as `col_ids`, permuted
-      alongside `col_ids`.
-    num_rows: Number of logical CSR rows in `[1, row_pointers.shape[0]]`.
-      Defaults to `row_pointers.shape[0]`.
+    *values: Additional payload arrays of the same length as ``col_ids``,
+      permuted alongside ``col_ids``.
+    num_rows: Number of logical CSR rows in ``[1, row_pointers.shape[0]]``.
+      Defaults to ``row_pointers.shape[0]``.
     max_non_zeroes_per_row: Maximum number of non-zero elements in any single
-      CSR row (allocated in `TileSPMEM`, must be a multiple of 8). Defaults to
-      `col_ids.shape[0]`.
-    key_bitwidth: Bitwidth of non-negative keys in `col_ids` in `[1, 32]`.
+      CSR row (allocated in ``TileSPMEM``, must be a multiple of 8). Defaults
+      to ``col_ids.shape[0]``.
+    key_bitwidth: Bitwidth of non-negative keys in ``col_ids`` in ``[1, 32]``.
     is_input_padded: Whether the input CSR rows contain 8-element alignment
-      padding (`max_pad_per_row = 8`).
+      padding (``max_pad_per_row = 8``).
     enable_megacore: Whether to execute in SparseCore MegaCore mode.
     unroll_factor: Loop unroll factor for the SparseCore sort.
 
   Returns:
-    A tuple `(out_row_pointers, sorted_col_ids, *sorted_values)` with the same
-    shapes and dtypes as `(row_pointers, col_ids, *values)`.
+    A tuple ``(out_row_pointers, sorted_col_ids, *sorted_values)`` with the same
+    shapes and dtypes as ``(row_pointers, col_ids, *values)``.
   """
   if row_pointers.ndim != 1 or row_pointers.dtype != jnp.int32:
     raise ValueError(

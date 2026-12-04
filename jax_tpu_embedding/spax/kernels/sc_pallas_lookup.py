@@ -171,23 +171,25 @@ def sc_pallas_lookup(
   """Executes fused univalent and CSR ragged table lookups on SparseCore.
 
   Args:
-    tables: Non-empty sequence of 2-D `float32` or `bfloat16` tables `[vocab,
-      dim]`.
-    indices: Sequence of 1-D integer gather index arrays matching `tables`.
-    row_splits: Optional sequence matching `tables` of `None` (univalent) or 1-D
-      CSR row boundary arrays `[batch_size + 1]`.
-    gains: Optional sequence matching `tables` of `None` or 1-D per-index weight
-      arrays matching `indices[i].shape`.
-    combiners: Optional sequence of `"sum"`, `"mean"`, or `"sqrtn"` per table.
-    pad_values: Optional sequence matching `tables` of `None` or integer
+    tables: Non-empty sequence of 2-D ``float32`` or ``bfloat16`` tables
+      ``[vocab, dim]``.
+    indices: Sequence of 1-D integer gather index arrays matching ``tables``.
+    row_splits: Optional sequence matching ``tables`` of ``None`` (univalent)
+      or 1-D CSR row boundary arrays ``[batch_size + 1]``.
+    gains: Optional sequence matching ``tables`` of ``None`` or 1-D per-index
+      weight arrays matching ``indices[i].shape``.
+    combiners: Optional sequence of ``"sum"``, ``"mean"``, or ``"sqrtn"`` per
+      table.
+    pad_values: Optional sequence matching ``tables`` of ``None`` or integer
       sentinel values masked out of output sums and combiner counts.
-    oob_policies: Optional sequence matching `tables` of `"unchecked"`,
-      `"zero"`, or `"clamp"` handling out-of-range `indices`.
-    use_tc_tiling_on_sc: Whether `tables` use TensorCore HBM tiling.
+    oob_policies: Optional sequence matching ``tables`` of ``"unchecked"``,
+      ``"zero"``, or ``"clamp"`` handling out-of-range ``indices``.
+    use_tc_tiling_on_sc: Whether ``tables`` use TensorCore HBM tiling.
 
   Returns:
-    Tuple of activation arrays `[out_rows, dim]`, one per table (`table.dtype`
-    for univalent lookups, `float32` for pooled CSR lookups).
+    Tuple of activation arrays ``[out_rows, dim]``, one per table
+    (``table.dtype`` for univalent lookups, ``float32`` for pooled CSR
+    lookups).
   """
   num_tables = len(tables)
   if num_tables == 0 or len(indices) != num_tables:

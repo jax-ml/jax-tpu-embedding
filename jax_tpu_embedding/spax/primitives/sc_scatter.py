@@ -46,17 +46,16 @@ def sc_scatter(
     operand: The array to be scattered into.
     indices: The indices where updates are applied.
     updates: The updates to apply.
-    mode: The scatter mode. Supported modes: - 'add': Add the updates to the
-      existing values (default). - 'overwrite': Overwrite the existing values
-      with the updates.
+    mode: Scatter reduction mode: ``"add"`` (default) adds updates to existing
+      values; ``"overwrite"`` replaces existing values with updates.
     indices_are_sorted: Whether indices are sorted.
     unique_indices: Whether indices are known to be unique (e.g. univalent
       scatter-overwrite), letting the compiler skip conflict handling.
     pad_value: Optional sentinel index marking padding entries. When set, the
       lowered HLO scatter attaches a padding-sentinel frontend attribute as a
       hint for SparseCore hardware filtering. Support is backend-dependent;
-      non-padded `indices` (and all `indices` on backends that do not honor the
-      attribute) must be in bounds.
+      non-padded ``indices`` (and all ``indices`` on backends that do not honor
+      the attribute) must be in bounds.
 
   Returns:
     The operand array with updates applied.

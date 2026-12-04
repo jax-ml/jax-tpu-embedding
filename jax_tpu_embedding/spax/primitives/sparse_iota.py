@@ -13,6 +13,7 @@
 # limitations under the License.
 """SparseIota primitive for SparseCore."""
 
+from collections.abc import Sequence
 import functools
 import json
 
@@ -28,24 +29,29 @@ sparse_iota_p.multiple_results = True
 
 
 def sparse_iota(
-    csr_row_pointers,
+    csr_row_pointers: jax.Array,
     *,
     max_non_zeroes: int,
     max_non_zeroes_per_row: int,
     pad_value: int,
     max_pad_per_row: int,
-):
-  """Applies SparseIota to a CSR matrix represented by its row pointers.
+) -> Sequence[jax.Array]:
+  """Generates sequential CSR element indices with row padding on SparseCore.
+
+  For each CSR row represented by ``csr_row_pointers``, emits consecutive
+  ``int32`` indices across valid elements (counting densely across rows) and
+  fills each row's alignment gap up to ``max_pad_per_row`` with ``pad_value``.
 
   Args:
-    csr_row_pointers: Row pointers of the sparse matrix.
-    max_non_zeroes: Maximum total number of non-zero elements.
-    max_non_zeroes_per_row: Maximum number of non-zeros per row.
-    pad_value: Value used for padding elements.
-    max_pad_per_row: Maximum padding applied per row.
+    csr_row_pointers: 1D ``int32`` CSR row end offsets.
+    max_non_zeroes: Static length of the output ``int32`` index buffer.
+    max_non_zeroes_per_row: Upper bound on non-zero elements in any single row.
+    pad_value: Sentinel integer written into per-row alignment padding slots.
+    max_pad_per_row: Alignment width (in elements) applied to each row.
 
   Returns:
-    A tuple containing the result of SparseIota.
+    A 1-element sequence containing the ``[max_non_zeroes]`` ``int32`` CSR
+    index array.
   """
   return sparse_iota_p.bind(
       csr_row_pointers,

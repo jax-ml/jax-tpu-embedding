@@ -20,8 +20,11 @@ import math
 class Combiner(enum.StrEnum):
   """Supported reduction combiners for SparseCore embedding pooling."""
 
+  #: Sum embeddings for each sample without scaling.
   SUM = "sum"
+  #: Average embeddings across each sample's valid IDs.
   MEAN = "mean"
+  #: Scale each sample's summed embeddings by ``1 / sqrt(valid_id_count)``.
   SQRTN = "sqrtn"
 
 

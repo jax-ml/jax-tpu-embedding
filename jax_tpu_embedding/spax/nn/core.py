@@ -383,10 +383,8 @@ def lookup(
     *,
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
     sharding: PyTree[Any] | None = None,
-    sharding_mode: (
-        sharding_lib.ShardingMode | str
-    ) = sharding_lib.ShardingMode.MOD,
-    combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
+    sharding_mode: sharding_lib.ShardingMode | str = ...,
+    combiner: combiner_lib.Combiner | str = ...,
     strategy: strategy_lib.LookupStrategy | None = None,
 ) -> tuple[jax.Array, strategy_lib.Residuals]:
   ...
@@ -399,10 +397,8 @@ def lookup[TableTree: PyTree[jax.Array]](
     *,
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
     sharding: PyTree[Any] | None = None,
-    sharding_mode: (
-        sharding_lib.ShardingMode | str
-    ) = sharding_lib.ShardingMode.MOD,
-    combiner: PyTree[combiner_lib.Combiner | str] = combiner_lib.Combiner.SUM,
+    sharding_mode: sharding_lib.ShardingMode | str = ...,
+    combiner: PyTree[combiner_lib.Combiner | str] = ...,
     strategy: PyTree[strategy_lib.LookupStrategy] | None = None,
 ) -> tuple[TableTree, PyTree[strategy_lib.Residuals]]:
   ...
@@ -428,45 +424,47 @@ def lookup(
   single-table lookup and fused multi-table lookup.
 
   Note on differentiation:
-    Differentiating `lookup()` via `jax.grad` relies on primitive JVP/transpose
-    rules (`sc_gather` and `sc_scatter`), which materialize a full dense
-    `[vocab_size, embedding_dim]` gradient tensor and are only supported for
-    single-device (`mesh=None`) `DenseLookupStrategy` and
-    `RaggedLookupStrategy` prototyping. For distributed (`mesh` + `sharding`)
-    or CSR (`DedupedCsrLookupStrategy`) training, or to perform in-place
-    SparseCore updates without materializing a full-table gradient in HBM, use
-    `apply_and_update()` with the returned `residuals`.
+    Differentiating ``lookup()`` via ``jax.grad`` relies on primitive
+    JVP/transpose rules (``sc_gather`` and ``sc_scatter``), which materialize a
+    full dense ``[vocab_size, embedding_dim]`` gradient tensor and are only
+    supported for single-device (``mesh=None``) ``DenseLookupStrategy`` and
+    ``RaggedLookupStrategy`` prototyping. For distributed (``mesh`` +
+    ``sharding``) or CSR (``DedupedCsrLookupStrategy``) training, or to perform
+    in-place SparseCore updates without materializing a full-table gradient in
+    HBM, use ``apply_and_update()`` with the returned ``residuals``.
 
   Args:
-    table: Global embedding weight table array of shape `[vocab_size,
-      embedding_dim]`, or a PyTree of table arrays for fused multi-table
-      SparseCore execution.
-    indices: Input query indices. Can be a 2D dense array `[batch_size,
-      valency]`, a 1D flat array, a tuple representing ragged / CSR formats
-      (e.g., `(values, row_splits)` or `(row_ptrs, indices, segment_ids,
-      gains)`), or a PyTree of query indices matching the structure of `table`.
-    mesh: Optional JAX SPMD device mesh for distributed execution. If None, runs
-      in single-device local mode.
+    table: Global embedding weight table array of shape
+      ``[vocab_size, embedding_dim]``, or a PyTree of table arrays for fused
+      multi-table SparseCore execution.
+    indices: Input query indices. Can be a 2D dense array
+      ``[batch_size, valency]``, a 1D flat array, a tuple representing ragged /
+      CSR formats (e.g., ``(values, row_splits)`` or
+      ``(row_ptrs, indices, segment_ids, gains)``), or a PyTree of query
+      indices matching the structure of ``table``.
+    mesh: Optional JAX SPMD device mesh for distributed execution. If ``None``,
+      runs in single-device local mode.
     sharding: Sharding specification for the embedding table(s) (e.g.,
-      `PartitionSpec("model", None)` or `"model"`).
-    sharding_mode: Vocabulary partitioning strategy across shards: `"mod"`
-      (interleaved round-robin) or `"div"` (contiguous blocks).
-    combiner: Reduction combiner for pooling embeddings: `"sum"`, `"mean"`, or
-      `"sqrtn"`, or a PyTree of combiners matching `table`.
-    strategy: Optional Lookup algorithm strategy (`strategy_lib.LookupStrategy |
-      Mapping[str, strategy_lib.LookupStrategy] | None`, or a PyTree of
-      strategies matching `table`; e.g. `DenseLookupStrategy()`,
-      `DedupedCsrLookupStrategy()`, `RaggedLookupStrategy()`). A single strategy
-      instance is broadcast across all tables when `table` is a PyTree. Defaults
-      to `DenseLookupStrategy()`.
+      ``PartitionSpec("model", None)`` or ``"model"``).
+    sharding_mode: Vocabulary partitioning strategy across shards: ``"mod"``
+      (interleaved round-robin) or ``"div"`` (contiguous blocks). Defaults to
+      ``ShardingMode.MOD``.
+    combiner: Reduction combiner for pooling embeddings: ``"sum"``, ``"mean"``,
+      or ``"sqrtn"``, or a PyTree of combiners matching ``table``. Defaults to
+      ``Combiner.SUM``.
+    strategy: Optional ``LookupStrategy`` instance or a PyTree of strategies
+      matching ``table`` (e.g., ``DenseLookupStrategy()``,
+      ``DedupedCsrLookupStrategy()``, ``RaggedLookupStrategy()``). A single
+      strategy instance is broadcast across all tables when ``table`` is a
+      PyTree. Defaults to ``DenseLookupStrategy()``.
 
   Returns:
-    A `(activations, residuals)` tuple, where `activations` is the pooled
-    activation array of shape `[batch_size, embedding_dim]` (or a PyTree of
-    activation arrays matching `table`) and `residuals` holds the per-table
-    forward `(PreparedInputs, RaggedA2ARoutingInfo | None, StrategyContext)`
-    to pass to `apply_and_update(residuals=...)` (unused leaves are stripped by
-    JAX dead-code elimination under `jax.jit`).
+    A ``(activations, residuals)`` tuple, where ``activations`` is the pooled
+    activation array of shape ``[batch_size, embedding_dim]`` (or a PyTree of
+    activation arrays matching ``table``) and ``residuals`` holds the per-table
+    forward ``(PreparedInputs, RaggedA2ARoutingInfo | None, StrategyContext)``
+    to pass to ``apply_and_update(residuals=...)`` (unused leaves are stripped
+    by JAX dead-code elimination under ``jax.jit``).
   """
   is_single = isinstance(table, jax.Array)
   tables = (table,) if is_single else table
@@ -668,41 +666,39 @@ def apply_and_update[TableTree: PyTree[jax.Array]](
   table in HBM. Supports both single-table and fused multi-table updates.
 
   Args:
-    table: Global embedding weight table array of shape `[vocab_size,
-      embedding_dim]`, or a PyTree of table arrays for fused multi-table
-      SparseCore execution.
-    opt_state: Optimizer state PyTree initialized via `optimizer.init(table)`
-      (or a per-table PyTree matching `table`).
-    grad_output: Upstream gradient activations of shape `[batch_size,
-      embedding_dim]` (or a per-table PyTree matching `table`).
+    table: Global embedding weight table array of shape
+      ``[vocab_size, embedding_dim]``, or a PyTree of table arrays for fused
+      multi-table SparseCore execution.
+    opt_state: Optimizer state PyTree initialized via ``optimizer.init(table)``
+      (or a per-table PyTree matching ``table``).
+    grad_output: Upstream gradient activations of shape
+      ``[batch_size, embedding_dim]`` (or a per-table PyTree matching
+      ``table``).
     indices: Query indices used during forward lookup (or a per-table PyTree
-      matching `table`). Optional when `residuals` is provided.
-    residuals: Forward residuals returned by `lookup` (or a per-table PyTree
-      matching `table`). When provided, `prepare_backward`,
-      `partition_and_sort_ids`, and `scatter_ids` are skipped in the backward
-      pass; otherwise they are recomputed from `indices`.
-    optimizer: FusedOptimizer instance or per-table mapping/PyTree matching
-      `table` (`optimizer_base.FusedOptimizer | Mapping[str,
-      optimizer_base.FusedOptimizer]`, e.g. `optimizer.SGD()`,
-      `optimizer.AdaGrad()`, `optimizer.Adam()`, or `optimizer.FTRL()`). A
-      single optimizer instance is broadcast across all tables when `table` is a
-      PyTree.
+      matching ``table``). Optional when ``residuals`` is provided.
+    residuals: Forward residuals returned by ``lookup`` (or a per-table PyTree
+      matching ``table``). When provided, ``prepare_backward``,
+      ``partition_and_sort_ids``, and ``scatter_ids`` are skipped in the
+      backward pass; otherwise they are recomputed from ``indices``.
+    optimizer: ``FusedOptimizer`` instance or a per-table PyTree matching
+      ``table`` (e.g., ``optimizer.SGD()``, ``optimizer.AdaGrad()``,
+      ``optimizer.Adam()``, or ``optimizer.FTRL()``). A single optimizer
+      instance is broadcast across all tables when ``table`` is a PyTree.
     mesh: Optional JAX SPMD device mesh for distributed execution.
     sharding: Sharding specification for the embedding table(s). A table that is
-      replicated across the mesh (e.g. `PartitionSpec(None, None)`) is updated
-      directly under global semantics; inside a `shard_map` over `mesh`, its
+      replicated across the mesh (e.g. ``PartitionSpec(None, None)``) is updated
+      directly under global semantics; inside a ``shard_map`` over ``mesh``, its
       per-device gradient rows are instead summed positionally across the
       replica axes, which assumes every replica looks up the same ids.
-    sharding_mode: Vocabulary partitioning strategy: `"mod"` or `"div"`.
-    combiner: Reduction combiner matching forward lookup: `"sum"`, `"mean"`, or
-      `"sqrtn"`.
-    strategy: Optional Lookup algorithm strategy (`strategy_lib.LookupStrategy |
-      Mapping[str, strategy_lib.LookupStrategy] | None`, or a per-table PyTree
-      matching `table`). A single strategy instance is broadcast across all
-      tables when `table` is a PyTree. Defaults to `DenseLookupStrategy()`.
+    sharding_mode: Vocabulary partitioning strategy: ``"mod"`` or ``"div"``.
+    combiner: Reduction combiner matching forward lookup: ``"sum"``, ``"mean"``,
+      or ``"sqrtn"``.
+    strategy: Optional ``LookupStrategy`` instance or a per-table PyTree
+      matching ``table``. A single strategy instance is broadcast across all
+      tables when ``table`` is a PyTree. Defaults to ``DenseLookupStrategy()``.
 
   Returns:
-    A tuple of `(new_table, new_opt_state)` containing the updated embedding
+    A tuple of ``(new_table, new_opt_state)`` containing the updated embedding
     table(s) and updated optimizer state(s).
   """
   if indices is None and residuals is None:
@@ -979,46 +975,48 @@ def lookup_serving[TableTree: PyTree[jax.Array]](
   scatter in a single fused HLO computation without communication or backward
   pass support. Supports both single-table and fused multi-table PyTree
   lookups; for multi-table calls, optional arguments may be passed as a single
-  value (broadcast across tables) or as a PyTree matching `table`.
+  value (broadcast across tables) or as a PyTree matching ``table``.
 
   Args:
-    table: Embedding weight table array of shape `[vocab_size, embedding_dim]`,
-      or a PyTree of table arrays for fused multi-table execution.
+    table: Embedding weight table array of shape
+      ``[vocab_size, embedding_dim]``, or a PyTree of table arrays for fused
+      multi-table execution.
     gather_ids: 1D array of table row indices to gather, or a PyTree matching
-      `table`.
+      ``table``.
     scatter_ids: Optional 1D array of batch row indices to scatter gathered
-      vectors into. If None, the lookup is pooled by `row_lengths` or
-      `row_splits` when given, and gather-only otherwise.
+      vectors into. If ``None``, the lookup is pooled by ``row_lengths`` or
+      ``row_splits`` when given, and gather-only otherwise.
     gains: Optional 1D array of elementwise weights for gathered vectors (also
       applied to gather-only lookups).
-    row_lengths: Optional `[batch_size]` number of IDs per sample. Without
-      `scatter_ids`, sorted scatter IDs are expanded from it on SparseCore (CSR
-      input). It is also the divisor for the "mean" / "sqrtn" combiners; when
-      omitted it is computed on SparseCore via `sc_scatter`.
-    row_splits: Optional `[batch_size + 1]` CSR row offsets. Alternative to
-      `row_lengths`; without `scatter_ids`, sorted scatter IDs are expanded
-      directly from `row_splits` on SparseCore.
+    row_lengths: Optional ``[batch_size]`` number of IDs per sample. Without
+      ``scatter_ids``, sorted scatter IDs are expanded from it on SparseCore
+      (CSR input). It is also the divisor for the ``"mean"`` / ``"sqrtn"``
+      combiners; when omitted it is computed on SparseCore via ``sc_scatter``.
+    row_splits: Optional ``[batch_size + 1]`` CSR row offsets. Alternative to
+      ``row_lengths``; without ``scatter_ids``, sorted scatter IDs are expanded
+      directly from ``row_splits`` on SparseCore.
     batch_size: Fixed batch size for multivalent scatter. Defaults to
-      `row_lengths.shape[0]` when `row_lengths` is given, or
-      `row_splits.shape[0] - 1` when `row_splits` is given.
+      ``row_lengths.shape[0]`` when ``row_lengths`` is given, or
+      ``row_splits.shape[0] - 1`` when ``row_splits`` is given.
     is_univalent: Whether the lookup is univalent (pure 1D gather, no scatter).
-    combiner: Reduction combiner: "sum", "mean", or "sqrtn", all executed inside
-      the fused SparseCore region.
-    pad_value: Optional sentinel marking padded entries of `gather_ids` (e.g.
-      `2**31 - 1`). Padding must be tail-only: all entries at and after the
+    combiner: Reduction combiner: ``"sum"``, ``"mean"``, or ``"sqrtn"``, all
+      executed inside the fused SparseCore region.
+    pad_value: Optional sentinel marking padded entries of ``gather_ids`` (e.g.
+      ``2**31 - 1``). Padding must be tail-only: all entries at and after the
       first padded position are padding. Padded entries contribute nothing and
-      are excluded from the "mean" / "sqrtn" divisor.
-    oob_policy: Handling of out-of-vocabulary `gather_ids`: "unchecked"
-      (default), "zero" (contribute nothing) or "clamp" (clip into range).
-    strategy: Optional ServingLookupStrategy instance. Defaults to
-      `ServingLookupStrategy(batch_size, is_univalent, pad_value, oob_policy,
-      vocab_size=table.shape[0])`.
-    **kwargs: Additional arguments forwarded to `lookup()`.
+      are excluded from the ``"mean"`` / ``"sqrtn"`` divisor.
+    oob_policy: Handling of out-of-vocabulary ``gather_ids``: ``"unchecked"``
+      (default), ``"zero"`` (contribute nothing), or ``"clamp"`` (clip into
+      range).
+    strategy: Optional ``ServingLookupStrategy`` instance. Defaults to
+      ``ServingLookupStrategy(batch_size, is_univalent, pad_value, oob_policy,
+      vocab_size=table.shape[0])``.
+    **kwargs: Additional arguments forwarded to ``lookup()``.
 
   Returns:
-    Pooled activation array of shape `[batch_size, embedding_dim]` (or
-    `[num_gather_ids, embedding_dim]` if univalent), or a PyTree of activation
-    arrays matching the structure of `table`.
+    Pooled activation array of shape ``[batch_size, embedding_dim]`` (or
+    ``[num_gather_ids, embedding_dim]`` if univalent), or a PyTree of
+    activation arrays matching the structure of ``table``.
   """
   is_single = isinstance(table, jax.Array)
   tables = (table,) if is_single else table

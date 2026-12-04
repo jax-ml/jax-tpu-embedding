@@ -102,7 +102,26 @@ def sc_sparse_gather(
     indices: jax.Array,
     max_non_zeroes_per_row: int | None = None,
 ) -> jax.Array:
-  """Sparse gather on SparseCore."""
+  """Gathers rows from a 2D table using a CSR index buffer on SparseCore.
+
+  Each CSR row ``i`` spans ``[round_up(row_ptrs[i - 1], 8), row_ptrs[i])``
+  (starting at ``0`` for ``i == 0``), skipping inter-row 8-element alignment
+  padding (``PAD_WIDTH``, re-exported as ``SPARSE_GATHER_PAD_WIDTH``) and
+  packing gathered rows contiguously into the output buffer.
+
+  Args:
+    operand: 2D table of shape ``[vocab_size, dim]`` to gather rows from.
+    row_ptrs: 1D ``int32`` CSR row end offsets (length must be a multiple of
+      ``PAD_WIDTH``).
+    indices: 1D ``int32`` flattened CSR column indices with 8-element row
+      alignment padding.
+    max_non_zeroes_per_row: Upper bound on elements in any single CSR row.
+      Defaults to ``indices.shape[0] // row_ptrs.shape[0]``.
+
+  Returns:
+    2D array of shape ``[indices.shape[0], dim]`` holding the gathered rows
+    packed contiguously across CSR rows.
+  """
   indices = jnp.atleast_1d(jnp.squeeze(indices))
   row_ptrs = jnp.atleast_1d(jnp.squeeze(row_ptrs))
   if max_non_zeroes_per_row is None:

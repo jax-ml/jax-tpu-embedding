@@ -230,24 +230,24 @@ def _unique_mask_fn(
 
 
 class DedupedCsrLookupStrategy(base.LookupStrategy):
-  """Hardware duplicate-reduction CSR lookup algorithm using sparse_map_row.
+  """Hardware duplicate-reduction CSR lookup algorithm using ``sparse_map_row``.
 
   In SparseCore MegaCore mode, all SparseCores on a TPU device act as a single
   MegaCore, so the embedding table and CSR rows are partitioned across TPU
-  devices (`num_shards` rows, one per target TPU device) rather than individual
-  SparseCores.
+  devices (``num_shards`` rows, one per target TPU device) rather than
+  individual SparseCores.
 
   Sharded lookups and updates must be compiled with
-  `xla_tpu_sc_enable_collectives_in_tpu_embedding` and
-  `xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer` enabled.
+  ``xla_tpu_sc_enable_collectives_in_tpu_embedding`` and
+  ``xla_tpu_debug_disable_sparse_core_all_to_all_spmem_bounce_buffer`` enabled.
 
   Each variable-window step checks at runtime whether any CSR row is longer
   than its per-row limit and, if so, falls back to a fixed-window
   implementation without per-row limits. Stage 1 compares the
-  ids of each row with `max_ids_per_device`, the later steps compare the
-  distinct ids received with `max_unique_ids_per_device`. The per-device totals
-  must still fit `num_shards * max_unique_ids_per_device`. A row within
-  `max_ids_per_device` ids that holds more than `max_unique_ids_per_device`
+  ids of each row with ``max_ids_per_device``, the later steps compare the
+  distinct ids received with ``max_unique_ids_per_device``. The per-device
+  totals must still fit ``num_shards * max_unique_ids_per_device``. A row within
+  ``max_ids_per_device`` ids that holds more than ``max_unique_ids_per_device``
   distinct ids overflows the stage 1 ELL table and gives wrong results.
 
   Attributes:
@@ -256,15 +256,15 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       target TPU device shard, i.e. on the length of a CSR row (in MegaCore
       mode, each CSR row targets a TPU device rather than an individual
       SparseCore). Sizes the per-row SparseCore buffers of the stage 1
-      `sparse_map_row`s. Required.
+      ``sparse_map_row`` calls. Required.
     max_unique_ids_per_device: Upper bound on the distinct ids a TPU device
       sends to any one target TPU device shard (one CSR row). Width of the stage
       1 ELL table and per-device capacity of every exchange buffer. Required.
-    pad_value: Id that pads the CSR `indices` and `segment_ids`. It must be
+    pad_value: Id that pads the CSR ``indices`` and ``segment_ids``. It must be
       larger than every real id and sample id, because the SparseCore sorts rely
-      on padding sorting last; a smaller value (e.g. `-1`) silently gives wrong
-      results. The strategy pads its own buffers with it as well, and passes it
-      to the optimizer. Defaults to `INT32_MAX`.
+      on padding sorting last; a smaller value (e.g. ``-1``) silently gives
+      wrong results. The strategy pads its own buffers with it as well, and
+      passes it to the optimizer. Defaults to ``INT32_MAX``.
   """
 
   def __init__(
@@ -340,23 +340,23 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
   ) -> tuple[jax.Array, jax.Array, jax.Array, base.StrategyContext]:
     """Stage 1: Deduplicates ids on SparseCore and derives the send metadata.
 
-    First writes each row's distinct ids into an ELL table via `sparse_map_row`
-    and computes the per-row unique counts (`unique_row_sizes`); a second
-    `sparse_map_row` pass followed by a masked flat cumsum produces the global
-    reverse index.
+    First writes each row's distinct ids into an ELL table via
+    ``sparse_map_row`` and computes the per-row unique counts
+    (``unique_row_sizes``); a second ``sparse_map_row`` pass followed by a
+    masked flat cumsum produces the global reverse index.
 
-    A row longer than `max_ids_per_device` switches to
-    `_fixed_window_reduce_duplicates` instead, which packs the rows back to back
-    in the same buffer and returns the packed send offsets.
+    A row longer than ``max_ids_per_device`` switches to a fixed-window
+    fallback that packs the rows back to back in the same buffer and returns
+    the packed send offsets.
 
     Args:
-      inputs: Prepared CSR inputs `(row_ptrs, indices, segment_ids, gains)`.
+      inputs: Prepared CSR inputs ``(row_ptrs, indices, segment_ids, gains)``.
       vocab_size: Unused; kept for interface compatibility.
       num_shards: Number of table shards, i.e. CSR rows to send.
       mode: Unused; the inputs are pre-partitioned on the host.
 
     Returns:
-      The `[rows, max_unique_ids]` ELL table of deduplicated ids, the
+      The ``[rows, max_unique_ids]`` ELL table of deduplicated ids, the
       per-shard unique counts and send offsets, and the context for stage 5
       and the backward pass.
     """

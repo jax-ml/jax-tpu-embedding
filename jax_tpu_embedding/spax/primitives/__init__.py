@@ -13,8 +13,6 @@
 # limitations under the License.
 """Low-level JAX primitives for SparseCore."""
 
-from jax_tpu_embedding.spax.primitives.bounded_shape import BoundedArray
-from jax_tpu_embedding.spax.primitives.bounded_shape import BoundedShapedArray
 from jax_tpu_embedding.spax.primitives.dynamic_slice_csr import dynamic_slice_csr
 from jax_tpu_embedding.spax.primitives.dynamic_slice_csr import dynamic_slice_csr_p
 from jax_tpu_embedding.spax.primitives.sc_all_to_all import sc_all_to_all
@@ -36,8 +34,6 @@ from jax_tpu_embedding.spax.primitives.sparse_map_row import sparse_map_row
 from jax_tpu_embedding.spax.primitives.sparse_map_row import sparse_map_row_p
 
 __all__ = [
-    "BoundedArray",
-    "BoundedShapedArray",
     "SPARSE_GATHER_PAD_WIDTH",
     "dynamic_slice_csr",
     "dynamic_slice_csr_p",

@@ -27,9 +27,9 @@ from jax_tpu_embedding.spax.optimizer import base as optimizer_base
 class ShardingMode(enum.StrEnum):
   """Sharding strategies supported for SparseCore embedding tables."""
 
-  # Round-robin interleaved: shard = id % num_shards, local = id // num_shards
+  #: Round-robin interleaved (``shard = id % num_shards``).
   MOD = "mod"
-  # Contiguous block: shard = id // shard_size, local = id % shard_size
+  #: Contiguous blocks (``shard = id // shard_size``).
   DIV = "div"
 
 
@@ -203,12 +203,11 @@ def resolve_mesh_context(
     rank: Rank of the input batch array (default 2 for [batch, valency]).
 
   Returns:
-    vocab_axis: The mesh axis name(s) along which the vocabulary is partitioned,
-    or None.
-    replicate_axes: Tuple of mesh axis names across which gradients must be
-    reduced.
-    default_input_spec: Auto-derived input PartitionSpec partitioning batch dim
-    across all mesh axes.
+    A 3-tuple ``(vocab_axis, replicate_axes, default_input_spec)`` containing
+    the mesh axis name(s) along which the vocabulary is partitioned (or
+    ``None``), the tuple of mesh axis names across which gradients must be
+    reduced, and the auto-derived input ``PartitionSpec`` partitioning the
+    batch dimension across all mesh axes.
   """
   if mesh is None or table_spec is None:
     return None, (), PartitionSpec()

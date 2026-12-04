@@ -13,6 +13,7 @@
 # limitations under the License.
 """The DynamicSliceCsr primitive for SparseCore."""
 
+from collections.abc import Sequence
 import functools
 import json
 import jax
@@ -31,19 +32,28 @@ dynamic_slice_csr_p.multiple_results = True
 # Functions used by callers.
 ################################################################################
 def dynamic_slice_csr(
-    csr_row_pointers, minibatch_ptr, csr_pointer_size, num_minibatches
-):
+    csr_row_pointers: jax.Array,
+    minibatch_ptr: jax.typing.ArrayLike,
+    csr_pointer_size: jax.typing.ArrayLike,
+    num_minibatches: int,
+) -> Sequence[jax.Array]:
   """Slices CSR row pointers for a specific SparseCore minibatch.
 
   Args:
-    csr_row_pointers: 1D S32 array of concatenated row pointers.
-    minibatch_ptr: S32 scalar index where the current minibatch starts in row
-      pointers.
-    csr_pointer_size: S32 scalar number of rows in the minibatch.
-    num_minibatches: Number of minibatches.
+    csr_row_pointers: 1D ``int32`` array of concatenated row pointers across
+      all minibatches.
+    minibatch_ptr: ``int32`` scalar index where the current minibatch starts in
+      ``csr_row_pointers``.
+    csr_pointer_size: ``int32`` scalar number of rows in the minibatch.
+    num_minibatches: Static number of minibatches partitioning
+      ``csr_row_pointers``.
 
   Returns:
-    A tuple (sliced_row_pointers, begin_ptr, end_ptr).
+    A 3-element sequence ``[sliced_row_pointers, begin_ptr, end_ptr]``, where
+    ``sliced_row_pointers`` has shape
+    ``[csr_row_pointers.shape[0] // num_minibatches]`` (``int32``), and
+    ``begin_ptr`` / ``end_ptr`` are ``int32`` scalars giving the element range
+    of the minibatch in the CSR column buffer.
   """
   return dynamic_slice_csr_p.bind(
       csr_row_pointers,

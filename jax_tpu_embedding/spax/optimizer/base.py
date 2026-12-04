@@ -51,17 +51,18 @@ class FusedOptimizer(Protocol):
     """Applies active-slice SparseCore update without full-table gradient.
 
     Note:
-      `apply_sparse_update` can be placed entirely on SparseCore within a
+      ``apply_sparse_update`` can be placed entirely on SparseCore within a
       single computation (e.g. via
-      `@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")`).
+      ``@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")``).
 
     Args:
       param: The parameter tensor to update.
       state: Optimizer state for the parameter.
       scatter_indices: Active row indices to update.
       grad_vectors: Sparse gradients for the active rows.
-      pad_value: Optional sentinel marking padded `scatter_indices`, which the
-        SparseCore gathers and scatters skip. `None` when there is no padding.
+      pad_value: Optional sentinel marking padded ``scatter_indices``, which
+        the SparseCore gathers and scatters skip. ``None`` when there is no
+        padding.
 
     Returns:
       A tuple of (updated_param, updated_state).

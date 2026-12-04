@@ -47,46 +47,47 @@ def sc_coo_to_csr(
     enable_megacore: bool = False,
     unroll_factor: int = 2,
 ) -> tuple[jax.Array, ...]:
-  """Groups 1D COO arrays into CSR rows by `row_ids` on SparseCore.
+  """Groups 1D COO arrays into CSR rows by ``row_ids`` on SparseCore.
 
-  Emits the `CooToCsr` SparseCore custom call. When `dynamic_size` is provided,
-  each 1D input buffer is wrapped in a `ConvertStaticToDynamic` custom call so
-  that `CooToCsr` operates on the active prefix `[0 : dynamic_size]` and
-  injects 8-element HBM alignment padding (`INT_MAX`) at the end of each row.
-  When `is_input_padded=True`, entries with `row_ids == INT_MAX` inside the
-  active prefix are ignored when computing row metadata and sorted to the end.
+  Emits the ``CooToCsr`` SparseCore custom call. When ``dynamic_size`` is
+  provided, each 1D input buffer is wrapped in a ``ConvertStaticToDynamic``
+  custom call so that ``CooToCsr`` operates on the active prefix
+  ``[0 : dynamic_size]`` and injects 8-element HBM alignment padding
+  (``INT_MAX``) at the end of each row. When ``is_input_padded=True``, entries
+  with ``row_ids == INT_MAX`` inside the active prefix are ignored when
+  computing row metadata and sorted to the end.
 
   Args:
-    row_ids: Destination row IDs in `[0, num_rows)` (or `INT_MAX` for
-      masked/padding entries when `is_input_padded=True`).
-    *values: Additional payload arrays of the same length as `row_ids`, permuted
-      alongside `row_ids`. The first array in `values` is treated as `col_ids`
-      (`local_ids`).
-    num_rows: Number of logical CSR rows (e.g. `num_sparsecores`). Must be in
-      `[1, padded_row_count]`.
-    padded_row_count: Physical length of the output `row_pointers` array (must
-      be a multiple of 8, or 16 when `enable_megacore=True`). Defaults to
-      `max(16, ((num_rows + 15) // 16) * 16)`.
+    row_ids: Destination row IDs in ``[0, num_rows)`` (or ``INT_MAX`` for
+      masked/padding entries when ``is_input_padded=True``).
+    *values: Additional payload arrays of the same length as ``row_ids``,
+      permuted alongside ``row_ids``. The first array in ``values`` is treated
+      as ``col_ids`` (``local_ids``).
+    num_rows: Number of logical CSR rows (e.g. ``num_sparsecores``). Must be in
+      ``[1, padded_row_count]``.
+    padded_row_count: Physical length of the output ``row_pointers`` array (must
+      be a multiple of 8, or 16 when ``enable_megacore=True``). Defaults to
+      ``max(16, ((num_rows + 15) // 16) * 16)``.
     max_non_zeroes_per_row: Maximum number of non-zero elements expected in any
-      single CSR row. Defaults to `row_ids.shape[0]`.
+      single CSR row. Defaults to ``row_ids.shape[0]``.
     dynamic_size: Active prefix length (must be a multiple of 8). When provided,
-      the static length of `row_ids` must be at least `dynamic_size +
-      padded_row_count * 8`.
-    is_input_padded: Whether `row_ids` can contain `INT_MAX` padding entries
+      the static length of ``row_ids`` must be at least
+      ``dynamic_size + padded_row_count * 8``.
+    is_input_padded: Whether ``row_ids`` can contain ``INT_MAX`` padding entries
       within the active prefix.
-    merge_row_and_col_ids: Whether to merge `row_ids` and `values[0]`
-      (`col_ids`) into a single 32-bit sort key so that each row is also sorted
-      by `col_ids` inside `CooToCsr`.
-    num_col_ids: Upper bound on `col_ids` (`shard_vocab_size`) used when
-      `merge_row_and_col_ids=True`.
+    merge_row_and_col_ids: Whether to merge ``row_ids`` and ``values[0]``
+      (``col_ids``) into a single 32-bit sort key so that each row is also
+      sorted by ``col_ids`` inside ``CooToCsr``.
+    num_col_ids: Upper bound on ``col_ids`` (``shard_vocab_size``) used when
+      ``merge_row_and_col_ids=True``.
     enable_megacore: Whether to execute in SparseCore MegaCore mode.
     unroll_factor: Loop unroll factor for the SparseCore sort.
 
   Returns:
-    A tuple `(row_pointers, *sorted_values)` where `row_pointers` has shape
-    `(padded_row_count,)` containing the unpadded end offsets of each row, and
-    `sorted_values` are the permuted `values` arrays with each row aligned to an
-    8-element boundary.
+    A tuple ``(row_pointers, *sorted_values)`` where ``row_pointers`` has shape
+    ``(padded_row_count,)`` containing the unpadded end offsets of each row,
+    and ``sorted_values`` are the permuted ``values`` arrays with each row
+    aligned to an 8-element boundary.
   """
   if row_ids.ndim != 1 or row_ids.dtype != jnp.int32:
     raise ValueError(

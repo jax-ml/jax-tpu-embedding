@@ -46,33 +46,34 @@ def sparse_map_row(
   """Applies a generic custom function to each row of a sparse matrix in CSR format.
 
   Args:
-    f: JAX-traceable function that takes `(row_idx, nnz, cols, values, *args)`
-      and returns `(new_cols, new_values)`. `cols` and `values` hold one row,
-      i.e. their leading dimension is `max_non_zeroes_per_row`.
-    csrs: A single tuple `(row_ptrs, indices, ...)` or a sequence of such tuples
-      representing the CSR matrices for the mapped function.
-    *dense_args: The remaining operands, which are scalars or dense vectors.
+    f: JAX-traceable function invoked per row with
+      ``(row_idx, nnz, cols, *values, *dense_args)`` for a single CSR (or
+      ``(row_idx, nnz_1, cols_1, ..., nnz_k, cols_k, ..., *dense_args)`` for
+      multiple CSRs), returning one or more per-row output arrays. Each row's
+      ``cols`` and ``values`` have leading dimension
+      ``max_non_zeroes_per_row``.
+    csrs: A single tuple ``(row_ptrs, indices, ...)`` or a sequence of such
+      tuples representing the CSR matrices for the mapped function.
+    *dense_args: Remaining scalar or dense array operands forwarded to ``f``.
     max_non_zeroes_per_row: Upper bound on the number of elements in any row of
-      the input CSR matrices; sizes the per-row buffers `f` sees and the
-      SparseCore tile memory. Defaults to the whole column buffer, i.e. no
-      bound. Rows holding more elements are truncated.
-    output_format: `"csr"` lays the outputs of `f` out like the input columns,
-      so each has the input column shape and shares the input row pointers.
-      `"ell"` stores row `i`'s outputs in row `i` of `[num_rows, ...]` tables,
-      whose leading output dimension bounds the elements per row; the row sizes
-      replace the row pointers and are the number of elements the scatter
-      producing `f`'s first output wrote (or the input row size when it is not a
-      scatter).
-    pad_value: Sentinel integer written by `SparseMapRow` into the padded tail
-      of each row's `cols` (and into the alignment gap of 1D integer CSR
-      outputs). Defaults to `INT32_MAX` (`2147483647`).
+      the input CSR matrices; sizes the per-row buffers ``f`` sees and the
+      SparseCore tile memory. Defaults to the whole column buffer (no bound).
+      Rows holding more elements are truncated.
+    output_format: ``"csr"`` lays the outputs of ``f`` out like the input
+      columns, so each has the input column shape and shares the input row
+      pointers. ``"ell"`` stores row ``i``'s outputs in row ``i`` of
+      ``[num_rows, ...]`` tables, whose leading output dimension bounds the
+      elements per row; the row sizes replace the row pointers and are the
+      number of elements written by the scatter producing ``f``'s first output
+      (or the input row size when it is not a scatter).
+    pad_value: Sentinel integer written by ``SparseMapRow`` into the padded tail
+      of each row's ``cols`` (and into the alignment gap of 1D integer CSR
+      outputs). Defaults to ``INT32_MAX`` (``2147483647``).
 
   Returns:
-    A tuple containing:
-      - row_ptrs: The row pointers (CSR) or row sizes (ELL) of the output sparse
-        matrix.
-      - new_cols: The new column indices returned by `f`.
-      - new_values: The new values returned by `f` (if any).
+    A sequence ``[row_ptrs, *outputs]`` where ``row_ptrs`` holds the output CSR
+    row pointers (or ELL row sizes) and ``outputs`` holds the arrays returned
+    by ``f`` laid out according to ``output_format``.
   """
   if isinstance(csrs, tuple) and not isinstance(csrs[0], tuple):
     csrs = [csrs]
