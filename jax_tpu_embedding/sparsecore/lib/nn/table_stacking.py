@@ -15,11 +15,13 @@
 
 import collections
 from collections.abc import Mapping
+import dataclasses
 import hashlib
 import typing
 from typing import Callable, Sequence, TypeAlias, TypeVar
 
 from absl import logging
+from flax import struct
 import jax
 import jax.numpy as jnp
 from jax_tpu_embedding.sparsecore.lib.nn import embedding_spec
@@ -1253,6 +1255,255 @@ def compute_physical_row_ids(
   shard_id = (row_ids % num_sparse_cores + shard_rotation) % num_sparse_cores
   sharded_row_id = row_ids // num_sparse_cores + row_offset_in_shard
   return shard_id * stack_shard_size + sharded_row_id
+
+
+class LocalTableShard(struct.PyTreeNode):
+  """The rows of one table that one device holds in its chunk of the stack.
+
+  Attributes:
+    embeddings: Rows of the table, of shape `(num_local_rows, embedding_dim)`.
+      The embedding dimension is not padded.
+    row_ids: Logical row id in the table of each row in `embeddings`, of shape
+      `(num_local_rows,)`.
+    valid: `row_ids < vocabulary_size`, of shape `(num_local_rows,)`. False for
+      padding rows, whose values are undefined (for example NaN).
+  """
+
+  embeddings: jax.Array
+  row_ids: jax.Array
+  valid: jax.Array
+
+
+class LocalRowLocation(struct.PyTreeNode):
+  """Where logical rows of a table are in the device-local table shard.
+
+  Attributes:
+    local_index: Index of each row in `LocalTableShard.embeddings`. Zero where
+      `owned` is False.
+    owned: True where the row is in the vocabulary and this device holds it.
+  """
+
+  local_index: jax.Array
+  owned: jax.Array
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class LocalTableView:
+  """Static per-device view of one table in a stacked, MOD-sharded table.
+
+  The stacked table of shape `(stack_vocab_size, stack_embedding_dim)` is
+  row-sharded over `sharding_axis` of a mesh, for example with
+  `NamedSharding(mesh, PartitionSpec(sharding_axis, None))`. Device `d`, the
+  row-major index of the device over `sharding_axis`, holds SparseCore shards
+  `[d * num_sc_per_device, (d + 1) * num_sc_per_device)` of the stack. Inside
+  `shard_map` over `sharding_axis`, `slice` returns the rows of the table on
+  the current device and `locate` finds logical rows in them. Both use no
+  collectives.
+
+  Build the view with `from_table_spec`. It is frozen and hashable, so it can be
+  a static argument to `jax.jit`.
+
+  `valid` and `owned` only exclude padding and ids outside the vocabulary. A
+  caller that reserves ids, for example an out-of-vocabulary id 0, masks them
+  itself. Example of a full-vocabulary softmax that scores only the local rows::
+
+    view = LocalTableView.from_table_spec(
+        table_spec, sharding_axis=axis, num_sc_per_device=k
+    )
+
+    def label_probs(local_stack_shard, queries, label_ids):
+      shard = view.slice(local_stack_shard)
+      candidate = shard.valid & (shard.row_ids != OOV_ID)
+      # Padding rows can be NaN: zero them before the matmul.
+      embeddings = jnp.where(candidate[:, None], shard.embeddings, 0.0)
+      logits = jnp.where(candidate, queries @ embeddings.T, -jnp.inf)
+      logits -= jax.lax.pmax(logits.max(-1, keepdims=True), axis)
+      exp = jnp.where(candidate, jnp.exp(logits), 0.0)
+      probs = exp / jax.lax.psum(exp.sum(-1, keepdims=True), axis)
+
+      location = view.locate(label_ids)
+      owned = location.owned & (label_ids != OOV_ID)
+      prob = jnp.take_along_axis(probs, location.local_index, axis=1)
+      # Exactly one device owns each label in the vocabulary.
+      return jax.lax.psum(jnp.where(owned, prob, 0.0), axis)
+
+    jax.shard_map(
+        label_probs, mesh=mesh, in_specs=(P(axis), P(), P()), out_specs=P()
+    )
+  """
+
+  # Placement of the table in its stack.
+  _setting_in_stack: embedding_spec.TableSettingInStack
+  # Number of logical rows of the table.
+  _vocabulary_size: int
+  # Embedding dimension of the table, not padded.
+  _embedding_dim: int
+  # Number of SparseCores per device the stack is sharded for.
+  _num_sc_per_device: int
+  # Mesh axis, or axes outermost first, the stack is row-sharded over.
+  _sharding_axis: str | tuple[str, ...]
+
+  @classmethod
+  def from_table_spec(
+      cls,
+      table_spec: TableSpec,
+      *,
+      sharding_axis: str | tuple[str, ...],
+      num_sc_per_device: int,
+  ) -> "LocalTableView":
+    """Returns the view of a stacked table.
+
+    Args:
+      table_spec: Specification of the table, after table stacking.
+      sharding_axis: Mesh axis, or tuple of mesh axes outermost first, the
+        stacked table is row-sharded over. The same value as in the
+        `PartitionSpec` of the stacked table.
+      num_sc_per_device: Number of SparseCores per device the stack is sharded
+        for.
+
+    Raises:
+      TypeError: If `sharding_axis` is not a str or a tuple of str.
+      ValueError: If the table is not stacked, if `sharding_axis` is empty or
+        has duplicates, or if `num_sc_per_device` is not positive.
+    """
+    if not table_spec.is_stacked():
+      raise ValueError(f"Table {table_spec.name} is not stacked.")
+    if not (
+        isinstance(sharding_axis, str)
+        or (
+            isinstance(sharding_axis, tuple)
+            and all(isinstance(axis, str) for axis in sharding_axis)
+        )
+    ):
+      raise TypeError(
+          "`sharding_axis` must be a str or a tuple of str, got"
+          f" {sharding_axis!r}."
+      )
+    if isinstance(sharding_axis, tuple):
+      if not sharding_axis:
+        raise ValueError("`sharding_axis` must not be empty.")
+      if len(set(sharding_axis)) != len(sharding_axis):
+        raise ValueError(f"`sharding_axis` has duplicates: {sharding_axis}.")
+    if num_sc_per_device < 1:
+      raise ValueError(
+          f"`num_sc_per_device` must be positive, got {num_sc_per_device}."
+      )
+    return cls(
+        _setting_in_stack=table_spec.setting_in_stack,
+        _vocabulary_size=table_spec.vocabulary_size,
+        _embedding_dim=table_spec.embedding_dim,
+        _num_sc_per_device=num_sc_per_device,
+        _sharding_axis=sharding_axis,
+    )
+
+  def _num_sparsecores(self) -> int:
+    """Returns the total number of SparseCores. Call inside `shard_map`."""
+    num_sparsecores = (
+        jax.lax.axis_size(self._sharding_axis) * self._num_sc_per_device
+    )
+    if self._setting_in_stack.padded_vocab_size % num_sparsecores:
+      raise ValueError(
+          f"padded_vocab_size {self._setting_in_stack.padded_vocab_size} is"
+          f" not a multiple of the number of SparseCores {num_sparsecores}."
+          " The stack was sharded for a different topology."
+      )
+    return num_sparsecores
+
+  def slice(self, local_stack_shard: jax.Array) -> LocalTableShard:
+    """Returns the rows of the table in the device-local chunk of the stack.
+
+    Call inside `shard_map` over `sharding_axis`.
+
+    Args:
+      local_stack_shard: The device-local chunk of the stacked table, of shape
+        `(num_sc_per_device * rows_per_sparsecore_shard, stack_embedding_dim)`.
+
+    Returns:
+      The rows of the table on this device and their logical row ids. Over all
+      devices, each row id in `[0, vocabulary_size)` is valid exactly once.
+
+    Raises:
+      ValueError: If `local_stack_shard` does not have the expected shape, or if
+        the stack was sharded for a different topology.
+    """
+    num_sparsecores = self._num_sparsecores()
+    rows_per_sc = self._setting_in_stack.padded_vocab_size // num_sparsecores
+    row_offset = self._setting_in_stack.row_offset_in_shard
+    num_rows, dim = local_stack_shard.shape
+    stack_shard_size = num_rows // self._num_sc_per_device
+    if (
+        dim != self._setting_in_stack.padded_embedding_dim
+        or num_rows % self._num_sc_per_device
+        or stack_shard_size < row_offset + rows_per_sc
+    ):
+      raise ValueError(
+          f"`local_stack_shard` of shape {local_stack_shard.shape} does not"
+          f" hold {self._num_sc_per_device} SparseCore shards of"
+          f" {self._setting_in_stack.padded_embedding_dim} columns with rows"
+          f" [{row_offset}, {row_offset + rows_per_sc}) of the table. Call"
+          f" `slice` inside `shard_map` over {self._sharding_axis!r}."
+      )
+    num_local_rows = self._num_sc_per_device * rows_per_sc
+    embeddings = local_stack_shard.reshape(
+        self._num_sc_per_device, stack_shard_size, dim
+    )[:, row_offset : row_offset + rows_per_sc, : self._embedding_dim].reshape(
+        num_local_rows, self._embedding_dim
+    )
+
+    # Undo the rotation and the MOD sharding of each local SparseCore shard.
+    global_sc = jax.lax.axis_index(
+        self._sharding_axis
+    ) * self._num_sc_per_device + jnp.arange(
+        self._num_sc_per_device, dtype=jnp.int32
+    )
+    unrotated_sc = (
+        global_sc - self._setting_in_stack.shard_rotation
+    ) % num_sparsecores
+    rows_in_shard = jnp.arange(rows_per_sc, dtype=jnp.int32)
+    row_ids = (
+        rows_in_shard[None, :] * num_sparsecores + unrotated_sc[:, None]
+    ).reshape(num_local_rows)
+    return LocalTableShard(
+        embeddings=embeddings,
+        row_ids=row_ids,
+        valid=row_ids < self._vocabulary_size,
+    )
+
+  def locate(self, row_ids: jax.Array) -> LocalRowLocation:
+    """Finds logical rows of the table in the result of `slice`.
+
+    Call inside `shard_map` over `sharding_axis`. This is the inverse of
+    `slice`.
+
+    Args:
+      row_ids: Logical row ids in the table, of any shape.
+
+    Returns:
+      For each row id, its index in `LocalTableShard.embeddings` and whether
+      this device holds it. Each row id in `[0, vocabulary_size)` is owned by
+      exactly one device; other row ids are owned by no device.
+
+    Raises:
+      ValueError: If the stack was sharded for a different topology.
+    """
+    num_sparsecores = self._num_sparsecores()
+    rows_per_sc = self._setting_in_stack.padded_vocab_size // num_sparsecores
+    # Same placement as `compute_physical_row_ids`, split by device.
+    global_sc = (
+        row_ids % num_sparsecores + self._setting_in_stack.shard_rotation
+    ) % num_sparsecores
+    owner_device = global_sc // self._num_sc_per_device
+    local_sc = global_sc % self._num_sc_per_device
+    owned = (
+        (owner_device == jax.lax.axis_index(self._sharding_axis))
+        & (row_ids >= 0)
+        & (row_ids < self._vocabulary_size)
+    )
+    local_index = local_sc * rows_per_sc + row_ids // num_sparsecores
+    return LocalRowLocation(
+        local_index=jnp.where(owned, local_index, 0),
+        owned=owned,
+    )
 
 
 def get_row_ids_in_stacked_table(

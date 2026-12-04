@@ -229,6 +229,22 @@ py_test(
     ],
 )
 
+py_test(
+    name = "table_stacking_local_view_test",
+    srcs = ["table_stacking_local_view_test.py"],
+    env = {"JAX_PLATFORMS": "cpu"},
+    type_checking = True,
+    deps = [
+        "//jax_tpu_embedding/sparsecore/lib/nn:embedding_spec",
+        "//jax_tpu_embedding/sparsecore/lib/nn:table_stacking",
+        pypi_requirement("absl/testing:absltest"),
+        pypi_requirement("absl/testing:parameterized"),
+        pypi_requirement("flax:core"),
+        pypi_requirement("jax"),
+        pypi_requirement("numpy"),
+    ],
+)
+
 tpu_py_strict_test(
     name = "minibatching_test",
     srcs = ["minibatching_test.py"],
