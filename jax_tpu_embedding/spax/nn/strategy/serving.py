@@ -111,63 +111,23 @@ def _scatter_ids_from_row_splits(
 
 
 class ServingLookupStrategy(base.LookupStrategy):
-  """SparseCore embedding lookup serving strategy executing fused gather-scatter or gather-only.
+  """Forward-only serving strategy using fused SparseCore gather-scatter.
 
-  In serving and inference workloads, embedding tables are typically replicated
-  or local to each SparseCore. This strategy eliminates all-to-all
-  communication.
-  For multivalent features, it fuses embedding gather and activation buffer
-  scatter into a single SparseCore computation via
-  ``@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")``.
-  For univalent features, it executes a pure gather on SparseCore when
-  ``scatter_ids``, ``row_lengths``, and ``row_splits`` are all omitted, or when
-  ``is_univalent=True``.
-
-  Input contract: ``scatter_ids`` must be sample-major (monotonically
-  non-decreasing across valid entries), which is the natural row-major layout of
-  a per-sample ID list; SparseCore HBM and multi-core sublane scatters rely on
-  sorted indices. Pooled activations accumulate in float32 regardless of the
-  table dtype; gather-only lookups keep the table dtype.
-
-  Combiners: the SparseCore scatter accumulates unscaled sums, and ``MEAN`` /
-  ``SQRTN`` normalization is applied on SparseCore inside ``reduce_vectors`` by
-  dividing each sample by ``row_lengths`` (or its square root). ``row_lengths``
-  is the fourth optional input element; when omitted it is computed on
-  SparseCore via ``sc_scatter``. Passing host-computed ``row_lengths`` avoids
-  that device-side count and lets the host choose the divisor (e.g. a sum of
-  weights). Gather-only (univalent) lookups have exactly one ID per sample, so
-  every combiner is the identity for them.
-
-  CSR inputs: pooled lookups can pass ``(gather_ids, None, gains,
-  row_lengths)`` or ``(gather_ids, None, gains, None, row_splits)`` with
-  sample-major ``gather_ids`` instead of COO ``scatter_ids``, which halves the
-  host-to-device bytes. Sorted ``scatter_ids`` are then expanded from
-  ``row_lengths`` or ``row_splits`` on SparseCore; entries past
-  ``sum(row_lengths)`` must be padding.
-
-  Padding: hosts commonly pad ID buffers to a static length with a sentinel
-  (``pad_value``, e.g. ``2**31 - 1``). Padding is detected on ``gather_ids``
-  and must be tail-only: every entry at and after the first padded position is
-  padding. Padded entries contribute nothing to pooled samples and are excluded
-  from ``row_lengths``; in gather-only lookups a padded row yields a zero
-  vector under ``PadMode.MASK`` and an unspecified value under
-  ``PadMode.HARDWARE``.
-
-  This strategy is forward-only (inference) and does not support backward
-  passes.
-  Any invocation of backward stage methods raises ``NotImplementedError``.
+  Targets local or replicated inference tables (no all-to-all communication;
+  backward methods raise ``NotImplementedError``). Supports univalent 1-D
+  gathers and pooled multivalent lookups using sample-major COO ``scatter_ids``
+  or CSR ``row_lengths``/``row_splits``. Pooled outputs accumulate in
+  ``float32``; tail-only ``pad_value`` entries are excluded from pooling and
+  ``MEAN``/``SQRTN`` divisors.
 
   Attributes:
-    batch_size: Fixed or default batch size for activation buffer allocation
-      when inputs are tuples of ``(gather_ids, scatter_ids)``.
-    is_univalent: Whether the lookup is univalent (1 ID per sample, pure gather
-      without scatter). Defaults to ``False``.
-    pad_value: Sentinel ID marking padded entries, or ``None`` when inputs are
-      never padded.
-    pad_mode: ``PadMode`` used when ``pad_value`` is set. Defaults to ``MASK``.
-    oob_policy: ``OobPolicy`` applied to non-padded ``gather_ids``. Defaults to
-      ``UNCHECKED``.
-    vocab_size: Table row count, required when ``oob_policy != UNCHECKED``.
+    batch_size: Output row count for COO ``(gather_ids, scatter_ids)`` inputs.
+    is_univalent: Whether to run a pure 1-D gather without pooling.
+    pad_value: Optional sentinel ID for tail-only padding in ``gather_ids``.
+    pad_mode: ``PadMode`` used when ``pad_value`` is set (default ``MASK``).
+    oob_policy: ``OobPolicy`` for non-padded ``gather_ids`` (default
+      ``UNCHECKED``).
+    vocab_size: Table row count; required when ``oob_policy != UNCHECKED``.
   """
 
   is_univalent: bool = False

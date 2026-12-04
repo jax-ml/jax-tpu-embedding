@@ -34,6 +34,16 @@ JAX TPU Embedding documentation
 .. toctree::
    :hidden:
    :maxdepth: 1
+   :caption: SPAX (SparseCore API V2)
+
+   spax/overview
+   spax/strategies
+   spax/optimizers
+   spax/primitives
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
    :caption: Contributor Guide
 
    developer
@@ -42,6 +52,14 @@ JAX SparseCore provides support for leveraging the SparseCore accelerators prese
 TPU generations starting with TPU v5p. SparseCores are specialized processors designed
 to accelerate workloads with sparse data access patterns, particularly large-scale
 embedding lookups common in deep learning recommendation models and other areas.
+
+In addition to the SparseCore V1 API (``jax_tpu_embedding.sparsecore``), this package
+includes **SPAX (SparseCore API V2)** (``jax_tpu_embedding.spax``), a composable,
+pure-Python JAX library for SparseCore primitives, pluggable 5-stage embedding lookup
+strategies, and fused in-place SparseCore optimizers. See :doc:`spax/overview` to get
+started.
+
+.. _installation:
 
 Installation
 ------------
@@ -65,6 +83,15 @@ To install the latest nightly builds from the public JAX TPU Embedding registry:
    pip install --pre \
      --extra-index-url https://us-python.pkg.dev/ml-oss-artifacts-published/jax-tpu-embedding-public-nightly-artifacts-registry/simple/ \
      jax-tpu-embedding
+
+To install SPAX (``jax_tpu_embedding.spax``, available starting in
+``0.3.0.dev20261203``, requires Python >= 3.12 on Linux x86_64) with TPU support:
+
+.. code-block:: sh
+
+   pip install -U \
+     --extra-index-url https://us-python.pkg.dev/ml-oss-artifacts-published/jax-tpu-embedding-public-nightly-artifacts-registry/simple/ \
+     "jax[tpu]>=0.12.0" "jax-tpu-embedding[spax]>=0.3.0.dev20261203"
 
 To install a specific nightly dev release version, pin the exact version specifier:
 

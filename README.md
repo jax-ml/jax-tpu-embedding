@@ -46,3 +46,4 @@ For detailed guides, specifications, and tutorials, see the
 *   [Embedding Specification](https://jax-tpu-embedding.readthedocs.io/en/latest/embedding.html)
 *   [Input Processing](https://jax-tpu-embedding.readthedocs.io/en/latest/input_processing.html)
 *   [Tutorials (Flax & Primitives)](https://jax-tpu-embedding.readthedocs.io/en/latest/#tutorials)
+*   [SPAX (SparseCore API V2)](https://jax-tpu-embedding.readthedocs.io/en/latest/spax/overview.html)

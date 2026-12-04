@@ -74,6 +74,7 @@ html_theme_options = {
 
 autosummary_generate = True
 autodoc_typehints = 'description'
+napoleon_use_ivar = True
 add_module_names = False
 
 autodoc_mock_imports = [

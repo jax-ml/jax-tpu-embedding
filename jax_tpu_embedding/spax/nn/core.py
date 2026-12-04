@@ -15,7 +15,7 @@
 
 from collections.abc import Mapping, Sequence
 import dataclasses
-from typing import Any, overload
+from typing import Any
 
 import jax
 from jax.experimental.scheduling_groups import xla_metadata_call
@@ -376,36 +376,8 @@ def _residual_specs(
   )
 
 
-@overload
-def lookup(
-    table: jax.Array,
-    indices: Any,
-    *,
-    mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
-    sharding: PyTree[Any] | None = None,
-    sharding_mode: sharding_lib.ShardingMode | str = ...,
-    combiner: combiner_lib.Combiner | str = ...,
-    strategy: strategy_lib.LookupStrategy | None = None,
-) -> tuple[jax.Array, strategy_lib.Residuals]:
-  ...
-
-
-@overload
 def lookup[TableTree: PyTree[jax.Array]](
     table: TableTree,
-    indices: Any,
-    *,
-    mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
-    sharding: PyTree[Any] | None = None,
-    sharding_mode: sharding_lib.ShardingMode | str = ...,
-    combiner: PyTree[combiner_lib.Combiner | str] = ...,
-    strategy: PyTree[strategy_lib.LookupStrategy] | None = None,
-) -> tuple[TableTree, PyTree[strategy_lib.Residuals]]:
-  ...
-
-
-def lookup(
-    table: PyTree[jax.Array],
     indices: Any,
     *,
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
@@ -415,23 +387,19 @@ def lookup(
     ) = sharding_lib.ShardingMode.MOD,
     combiner: PyTree[combiner_lib.Combiner | str] = combiner_lib.Combiner.SUM,
     strategy: PyTree[strategy_lib.LookupStrategy] | None = None,
-) -> tuple[Any, Any]:
+) -> tuple[TableTree, Any]:
   """Unified forward embedding lookup across local and SPMD device meshes.
 
-  Executes the 5-stage SparseCore embedding lookup decomposition (partition &
-  sort -> all-to-all scatter -> gather -> all-to-all exchange -> reduce) across
-  a SPMD device mesh with automatic SPMD sharding resolution. Supports both
-  single-table lookup and fused multi-table lookup.
+  Executes the 5-stage SparseCore embedding lookup pipeline (partition & sort ->
+  all-to-all scatter -> gather -> all-to-all exchange -> reduce) for a single
+  table or a fused PyTree of tables.
 
   Note on differentiation:
-    Differentiating ``lookup()`` via ``jax.grad`` relies on primitive
-    JVP/transpose rules (``sc_gather`` and ``sc_scatter``), which materialize a
-    full dense ``[vocab_size, embedding_dim]`` gradient tensor and are only
-    supported for single-device (``mesh=None``) ``DenseLookupStrategy`` and
-    ``RaggedLookupStrategy`` prototyping. For distributed (``mesh`` +
-    ``sharding``) or CSR (``DedupedCsrLookupStrategy``) training, or to perform
-    in-place SparseCore updates without materializing a full-table gradient in
-    HBM, use ``apply_and_update()`` with the returned ``residuals``.
+    ``jax.grad`` on ``lookup()`` materializes a dense
+    ``[vocab_size, embedding_dim]`` gradient and is only supported for
+    single-device ``DenseLookupStrategy`` and ``RaggedLookupStrategy``. For
+    sharded or CSR training and in-place SparseCore updates, pass the returned
+    ``residuals`` to ``apply_and_update()``.
 
   Args:
     table: Global embedding weight table array of shape

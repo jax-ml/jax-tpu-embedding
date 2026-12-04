@@ -55,41 +55,21 @@ def _pack_prepared(
 
 
 class PallasServingLookupStrategy(serving.ServingLookupStrategy):
-  """Forward-only serving strategy using the fused SparseCore Pallas kernel.
+  """Forward-only serving strategy backed by the fused SparseCore Pallas kernel.
 
-  Executes univalent and CSR (``row_splits`` or ``row_lengths``) lookups via
-  ``kernels.sc_pallas_lookup`` inside the shared ``tpu_embedding`` SparseCore
-  region managed by ``nn.lookup`` / ``nn.lookup_serving``, avoiding HBM
-  materialization of CSR-to-COO index maps, unpooled gathers, and combiner
-  count scatters.
-
-  Because it inherits from ``ServingLookupStrategy`` and implements the
-  standard 5-stage pipeline, it can be passed directly as ``strategy=`` to
-  ``nn.lookup()`` or ``nn.lookup_serving()`` and mixed per table with
-  ``ServingLookupStrategy`` inside a single multi-table PyTree lookup. Tables
-  use 1-D SparseCore HBM tiling (``use_tc_tiling_on_sc=False``), matching
-  ``tpu_embedding`` layout rules and enabling hardware sentinel filtering for
-  padded and out-of-range IDs.
-
-  When passed via ``nn.lookup_serving(..., strategy=...)``, configure per-table
-  options (``batch_size``, ``is_univalent``, ``pad_value``, ``oob_policy``,
-  ``vocab_size``) on the ``PallasServingLookupStrategy`` instance. Arbitrary
-  COO ``scatter_ids``, sharded tables (``num_shards > 1``), and backward passes
-  are not supported.
+  Runs univalent and CSR (``row_splits`` or ``row_lengths``) lookups via
+  ``kernels.sc_pallas_lookup`` without intermediate HBM round-trips, and can be
+  mixed per table with ``ServingLookupStrategy`` in multi-table PyTree calls.
+  COO ``scatter_ids``, sharded tables, and backward passes are not supported.
 
   Attributes:
-    batch_size: Expected output row count validated against the inferred
-      univalent or CSR batch size, or ``None`` to infer without validation.
-    is_univalent: Whether the lookup is univalent (1-D gather without pooling).
-    pad_value: Sentinel ID marking padded entries in ``gather_ids``, or
-      ``None`` when inputs contain no padding sentinel.
-    pad_mode: Padding mode, always ``PadMode.HARDWARE`` so 1-D SparseCore
-      DMA skips padded entries in hardware.
-    oob_policy: Out-of-vocabulary bounds policy (``"unchecked"``, ``"zero"``, or
+    batch_size: Optional expected output row count for validation.
+    is_univalent: Whether to run a pure 1-D gather without pooling.
+    pad_value: Optional sentinel ID marking padded entries in ``gather_ids``.
+    pad_mode: Always ``PadMode.HARDWARE`` (hardware DMA skips padded entries).
+    oob_policy: Out-of-vocabulary policy (``"unchecked"``, ``"zero"``, or
       ``"clamp"``).
-    vocab_size: Expected table vocabulary size checked against
-      ``table.shape[0]``, or ``None`` to infer from the table without
-      validation.
+    vocab_size: Optional expected table vocabulary size for validation.
   """
 
   def __init__(

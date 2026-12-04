@@ -28,26 +28,26 @@ def sc_bincount(
 ) -> jax.Array:
   """Counts occurrences of each value in an integer array on SparseCore.
 
-  This is a SparseCore-compatible implementation of `jnp.bincount`. Standard
-  JAX `bincount` lowers through advanced indexing (`array.at[...].add(...)`)
-  which expands 1D indices into 2D `s32[N, 1]` tensors with an explicit index
+  This is a SparseCore-compatible implementation of ``jnp.bincount``. Standard
+  JAX ``bincount`` lowers through advanced indexing (``array.at[...].add(...)``)
+  which expands 1D indices into 2D ``s32[N, 1]`` tensors with an explicit index
   vector dimension, whereas SparseCore scatter lowering only supports 1D
   indices.
 
-  `sc_bincount` avoids this by delegating to `sc_scatter`, maintaining rank-1
-  1D indices for execution on SparseCore.
+  ``sc_bincount`` avoids this by delegating to ``sc_scatter``, maintaining
+  rank-1 1D indices for execution on SparseCore.
 
   Args:
     x: Non-negative integer indices to count.
-    weights: Weights for each index, matching the shape of `x`. When omitted,
+    weights: Weights for each index, matching the shape of ``x``. When omitted,
       each index has a weight of 1.
     minlength: Minimum length of the output counts array.
     length: Static length of the output counts array. Required for SparseCore
-      compilation unless `minlength > 0`.
-    indices_are_sorted: Whether `x` is known to be sorted.
+      compilation unless ``minlength > 0``.
+    indices_are_sorted: Whether ``x`` is known to be sorted.
 
   Returns:
-    Bincount results of length `length`.
+    Bincount results of length ``length``.
   """
   if length is None:
     if minlength > 0:

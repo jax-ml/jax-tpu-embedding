@@ -36,12 +36,12 @@ def sc_all_to_all(
 
   Args:
     operand: 1D or 2D local array of elements to exchange across devices.
-    starts: 1D array of start indices for each slice in `operand`.
-    limits: 1D array of exclusive end indices for each slice in `operand`.
+    starts: 1D array of start indices for each slice in ``operand``.
+    limits: 1D array of exclusive end indices for each slice in ``operand``.
     dst_offsets: 1D array of destination offsets for each slice.
 
   Returns:
-    A local array with the same shape and dtype as `operand` holding received
+    A local array with the same shape and dtype as ``operand`` holding received
     slices.
   """
   return _sc_all_to_all_p.bind(operand, starts, limits, dst_offsets)

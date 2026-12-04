@@ -41,18 +41,19 @@ def sc_gather(
   """Gather on SparseCore.
 
   Args:
-    operand: `[vocab_size, dim]` table to gather rows from, or a `[vocab_size]`
-      vector to gather elements from.
-    indices: `[N]` (or `[N, 1]`) row indices into `operand`.
+    operand: ``[vocab_size, dim]`` table to gather rows from, or a
+      ``[vocab_size]`` vector to gather elements from.
+    indices: ``[N]`` (or ``[N, 1]``) row indices into ``operand``.
     pad_value: Optional sentinel index marking padding entries. When set, the
       lowered HLO gather attaches a padding-sentinel frontend attribute as a
       hint for SparseCore hardware filtering. Support is backend-dependent and
       skipped output rows have unspecified values; callers that rely on
-      portability or defined padded rows must keep `indices` in bounds and mask
-      padded outputs themselves.
+      portability or defined padded rows must keep ``indices`` in bounds and
+      mask padded outputs themselves.
 
   Returns:
-    `[N, dim]` gathered rows, or `[N]` gathered elements for a 1D `operand`.
+    ``[N, dim]`` gathered rows, or ``[N]`` gathered elements for a 1D
+    ``operand``.
   """
   # `jnp.squeeze` without an axis does not support symbolic (polymorphic) dims,
   # so leave 1-D indices as-is.

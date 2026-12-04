@@ -221,16 +221,12 @@ class LookupStrategy(abc.ABC):
     invoking the SparseCore hardware pipeline.
 
     Args:
-      inputs: Raw query inputs (dense tensor, ragged tuple, CSR tuple, etc.), or
-        an already-normalized ``PreparedInputs`` instance (returned as-is).
-      embedding_dim: Embedding dimension for pre-allocating ``init_buf``. Can be
-        ``None`` when ``init_buf`` pre-allocation is not needed—such as during
-        univalent (1D) dense lookups, gather-only serving (when ``scatter_ids``,
-        ``row_lengths``, and ``row_splits`` are all ``None``), or standalone
-        ``partition_and_sort_ids`` unit tests.
-      dtype: Tensor dtype for pre-allocating ``init_buf``. Can be ``None``
-        whenever ``init_buf`` pre-allocation is not needed (same cases as
-        ``embedding_dim``).
+      inputs: Raw query inputs, or an already-normalized ``PreparedInputs``
+        instance (returned as-is).
+      embedding_dim: Embedding dimension for pre-allocating ``init_buf``, or
+        ``None`` when no pooling buffer is needed.
+      dtype: Tensor dtype for pre-allocating ``init_buf``, or ``None`` when no
+        pooling buffer is needed.
 
     Returns:
       A ``PreparedInputs`` container with normalized inputs and hoisted buffers.
@@ -303,25 +299,17 @@ class LookupStrategy(abc.ABC):
     Args:
       inputs: Normalized inputs produced by ``prepare_forward`` or
         ``prepare_backward``.
-      vocab_size: Total vocabulary size of the embedding table. Can be ``None``
-        when ``num_shards`` is ``None`` or ``1`` (single-shard execution in
-        ``DenseLookupStrategy``), for local-only strategies
-        (``ServingLookupStrategy``), or for ``DedupedCsrLookupStrategy`` (which
-        receives pre-partitioned local IDs); required whenever
-        ``num_shards > 1`` in ``DenseLookupStrategy`` and always required by
-        ``RaggedLookupStrategy``.
-      num_shards: Number of shards the table is partitioned across. Can be
-        ``None`` for single-shard / unsharded execution (defaults to ``1``,
-        skipping shard partitioning and sorting) or for local-only strategies
-        (``ServingLookupStrategy``).
+      vocab_size: Total vocabulary size of the table; required when
+        partitioning across multiple shards, or ``None`` for single-shard,
+        local-only, or pre-partitioned strategies.
+      num_shards: Number of table shards, or ``None`` for single-shard /
+        local-only execution.
       mode: Partitioning scheme (``MOD`` or ``DIV``).
 
     Returns:
       A 4-tuple ``(unique_ids, send_counts, send_offsets, context)``.
-      ``unique_ids`` holds deduplicated or sorted IDs sent to shard owners;
-      ``send_counts`` and ``send_offsets`` hold per-shard send counts and start
-      offsets (or ``None`` for local-only serving strategies); ``context``
-      holds strategy-specific metadata for later stages.
+      ``send_counts`` and ``send_offsets`` may be ``None`` for local-only
+      strategies.
     """
     ...
 
@@ -339,21 +327,16 @@ class LookupStrategy(abc.ABC):
     Args:
       send_ids: Deduplicated or sorted IDs produced by
         ``partition_and_sort_ids``.
-      send_counts: Number of IDs to send to each shard. ``None`` for local-only
-        strategies (e.g., ``ServingLookupStrategy``) where tables are local or
-        replicated and no cross-shard all-to-all exchange is performed.
-      send_offsets: Start offsets for each shard's slice in ``send_ids``.
-        ``None`` for local-only strategies that bypass cross-shard exchange.
-      embedding_dim: Embedding dimension used to shape SparseCore all-to-all
-        buffers.
-      sharded_axis: Mesh axis name(s) over which the embedding table is sharded.
+      send_counts: Per-shard send counts, or ``None`` for local-only
+        strategies.
+      send_offsets: Per-shard start offsets in ``send_ids``, or ``None`` for
+        local-only strategies.
+      embedding_dim: Embedding dimension used to size all-to-all buffers.
+      sharded_axis: Mesh axis name(s) over which the table is sharded.
 
     Returns:
-      A 2-tuple ``(received_ids, routing_info)``. ``received_ids`` holds local
-      row indices to look up on this shard; ``routing_info`` holds
-      communication metadata for ``exchange_vectors`` and
-      ``exchange_gradient_vectors`` (or ``None`` for local-only serving
-      strategies).
+      A 2-tuple ``(received_ids, routing_info)``, where ``routing_info`` is
+      ``None`` for local-only strategies.
     """
     ...
 
