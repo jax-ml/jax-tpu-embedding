@@ -27,10 +27,13 @@ Built-In Strategies
      - Local & SPMD; training + single-device ``jax.grad``
      - Variable-length multivalent features with ragged ``row_splits``.
    * - :class:`DedupedCsrLookupStrategy`
-     - ``(row_ptrs, indices, segment_ids, gains)``
+     - ``(row_ptrs, indices, segment_ids, gains)`` in
+       :ref:`Megacore CSR format <megacore-chip-level-csr-format>`
      - Local & SPMD (``num_shards >= 1``); training
-     - Host CSR bucketing with SparseCore ``sparse_map_row`` deduplication
-       (``Combiner.SUM`` only; fold ``MEAN``/``SQRTN`` into ``gains``).
+     - Chip-level host CSR bucketing with SparseCore ``sparse_map_row``
+       deduplication (``Combiner.SUM`` only; fold ``MEAN``/``SQRTN`` into
+       ``gains``). Does not accept V1 per-SparseCore CSR buffers from
+       :func:`~jax_tpu_embedding.sparsecore.lib.nn.embedding.preprocess_sparse_dense_matmul_input`.
    * - :class:`ServingLookupStrategy`
      - ``gather_ids`` or ``(gather_ids[, scatter_ids][, gains][, row_lengths][, row_splits])``
      - Local / replicated; forward-only

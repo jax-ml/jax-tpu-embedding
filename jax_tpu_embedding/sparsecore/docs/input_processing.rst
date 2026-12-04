@@ -31,6 +31,8 @@ Internals
 Preprocessed Input format
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
+The default per-SparseCore CSR format is used by the **SparseCore V1 API**
+(:func:`tpu_sparse_dense_matmul` and :func:`tpu_sparse_dense_matmul_grad`).
 Each SparseCore has its own preprocessed input buffer, all of which are
 concatenated for a given device. Each SparseCore has a list of embedding IDs
 that require lookup on another SparseCore based on the sharding of embedding
@@ -55,14 +57,27 @@ end.
 To optimize for memory, it is thus important to utilize the
 ``suggested_coo_buffer_size_per_device`` FDO parameter.
 
+.. _megacore-chip-level-csr-format:
+
 Megacore (Chip-Level) CSR Format
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-When ``enable_megacore_csr=True`` is set on ``FeatureMetadataInStack`` (see
-the reference implementation in
-``jax_tpu_embedding.sparsecore.lib.core.input_preprocessing_megacore``), host
-preprocessing merges all local SparseCores on a device into a single
-chip-level CSR buffer instead of one buffer per SparseCore:
+The Megacore (chip-level) CSR format is used by **SPAX (SparseCore API V2)**
+with :class:`~jax_tpu_embedding.spax.nn.strategy.DedupedCsrLookupStrategy`.
+SparseCore V1 ops (:func:`tpu_sparse_dense_matmul` and
+:func:`tpu_sparse_dense_matmul_grad`) require the default per-SparseCore CSR
+format above and do not accept Megacore CSR. Other SPAX strategies (such as
+:class:`~jax_tpu_embedding.spax.nn.strategy.DenseLookupStrategy` and
+:class:`~jax_tpu_embedding.spax.nn.strategy.RaggedLookupStrategy`) take dense
+or ragged IDs directly without host CSR preprocessing.
+
+Megacore CSR generation is currently configured via
+``enable_megacore_csr=True`` on the C++ ``FeatureMetadataInStack`` struct
+(with a Python reference in
+``jax_tpu_embedding.sparsecore.lib.core.input_preprocessing_megacore``) and is
+not yet exposed in the Python :func:`preprocess_sparse_dense_matmul_input` API.
+When enabled, host preprocessing merges all local SparseCores on a device into
+a single chip-level CSR buffer instead of one buffer per SparseCore:
 
 * ``row_pointers`` has one entry per destination device
   (``global_device_count``, padded to ``hbm_word_size_in_4b``). Row ``i``
