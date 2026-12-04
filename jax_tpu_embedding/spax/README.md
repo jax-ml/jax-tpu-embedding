@@ -9,7 +9,7 @@ flexibility and granular control over SparseCore execution in JAX.
 *   **`primitives/`**: Low-level JAX primitives targeting SparseCore
     (`sc_gather`, `sc_sparse_gather`, `sc_scatter`, `sc_bincount`,
     `sc_all_to_all`, `sc_coo_to_csr`, `sc_sort_lexicographic`,
-    `sparse_map_row`, `sparse_iota`, `dynamic_slice_csr`, `bounded_shape`).
+    `sparse_map_row`, `sparse_iota`, `dynamic_slice_csr`).
 *   **`kernels/`**: Fused Pallas SparseCore kernels (`sc_pallas_lookup`).
 *   **[`nn/`](nn/README.md)**: High-level embedding operations (`core`,
     `strategy`, `combiner`, `sharding`, `collectives`, `sc_region`) featuring

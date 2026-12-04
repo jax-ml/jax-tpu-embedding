@@ -62,16 +62,6 @@ py_library(
 )
 
 py_library(
-    name = "bounded_shape",
-    srcs = ["bounded_shape.py"],
-    type_checking = True,
-    deps = [
-        pypi_requirement("jax"),
-        pypi_requirement("jax/extend/mlir:ir"),
-    ],
-)
-
-py_library(
     name = "dynamic_slice_csr",
     srcs = ["dynamic_slice_csr.py"],
     type_checking = True,

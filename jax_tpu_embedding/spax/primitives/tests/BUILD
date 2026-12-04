@@ -59,18 +59,6 @@ tpu_py_strict_test(
     ],
 )
 
-py_test(
-    name = "bounded_shape_test",
-    srcs = ["bounded_shape_test.py"],
-    type_checking = True,
-    deps = [
-        "//jax_tpu_embedding/spax/primitives:bounded_shape",
-        pypi_requirement("absl/testing:absltest"),
-        pypi_requirement("jax"),
-        pypi_requirement("numpy"),
-    ],
-)
-
 tpu_py_strict_test(
     name = "sc_bincount_test",
     srcs = ["sc_bincount_test.py"],
