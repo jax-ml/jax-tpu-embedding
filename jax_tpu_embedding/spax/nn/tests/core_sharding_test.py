@@ -179,6 +179,35 @@ class CoreShardingTest(absltest.TestCase):
     )
     self.assertIn("all-reduce", lowered.as_text("hlo"))
 
+  def test_lookup_sharded_with_per_table_quantization_config(self):
+    tables = {
+        "fixed": self.table,
+        "absmax": self.table,
+        "plain": self.table,
+    }
+    indices = {
+        "fixed": self.indices,
+        "absmax": self.indices,
+        "plain": self.indices,
+    }
+    qconfigs = {
+        "fixed": nn.FixedQuantizationConfig(
+            min_value=-5.0, max_value=5.0, num_buckets=256
+        ),
+        "absmax": nn.AbsmaxQuantizationConfig(num_buckets=256),
+        "plain": None,
+    }
+    lowered = jax.jit(
+        lambda t, i: nn.lookup(
+            t, i, mesh=self.mesh, sharding="shard", quantization_config=qconfigs
+        )[0]
+    ).lower(tables, indices)
+    hlo_text = lowered.as_text("hlo")
+    self.assertIn("floor(", hlo_text)
+    self.assertIn("clamp(", hlo_text)
+    self.assertIn("reduce(", hlo_text)
+    self.assertIn("ragged-all-to-all", hlo_text)
+
 
 if __name__ == "__main__":
   absltest.main()

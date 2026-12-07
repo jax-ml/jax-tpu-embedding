@@ -28,8 +28,18 @@ py_library(
         ":collectives",
         ":combiner",
         ":core",
+        ":quantization",
         ":sharding",
         ":strategy",
+    ],
+)
+
+py_library(
+    name = "quantization",
+    srcs = ["quantization.py"],
+    type_checking = True,
+    deps = [
+        pypi_requirement("jax"),
     ],
 )
 
@@ -77,6 +87,7 @@ py_library(
     type_checking = True,
     deps = [
         ":combiner",
+        ":quantization",
         ":sc_region",
         ":sharding",
         ":strategy",

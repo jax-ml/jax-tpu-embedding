@@ -21,6 +21,7 @@ import jax
 from jax.experimental.scheduling_groups import xla_metadata_call
 from jax.sharding import PartitionSpec
 from jax_tpu_embedding.spax.nn import combiner as combiner_lib
+from jax_tpu_embedding.spax.nn import quantization as quantization_lib
 from jax_tpu_embedding.spax.nn import sc_region
 from jax_tpu_embedding.spax.nn import sharding as sharding_lib
 from jax_tpu_embedding.spax.nn import strategy as strategy_lib
@@ -52,6 +53,7 @@ def _run_forward_stages(
     sharded_axis: str | tuple[str, ...],
     combiner: combiner_lib.Combiner | str = "sum",
     sharding_mode: sharding_lib.ShardingMode | str = "mod",
+    quantization_config: quantization_lib.QuantizationConfig | None = None,
 ) -> tuple[
     jax.Array,
     tuple[
@@ -97,6 +99,10 @@ def _run_forward_stages(
             routing_info,
             to_origin_output_offsets=None,
         )
+
+    if quantization_config is not None:
+      with jax.named_scope("spax:4b_quantize_vectors"):
+        returned = quantization_config.simulate(returned)
 
     with jax.named_scope("spax:5_reduce_vectors"):
       activations = strategy.reduce_vectors(
@@ -376,6 +382,19 @@ def _residual_specs(
   )
 
 
+def _validate_quantization_config(
+    table_strategy: strategy_lib.LookupStrategy,
+    table_quantization_config: quantization_lib.QuantizationConfig | None,
+) -> None:
+  """Rejects strategies incompatible with simulated quantization."""
+  if table_quantization_config is not None and isinstance(
+      table_strategy, strategy_lib.PallasServingLookupStrategy
+  ):
+    raise ValueError(
+        "quantization_config is not supported for PallasServingLookupStrategy."
+    )
+
+
 def lookup[TableTree: PyTree[jax.Array]](
     table: TableTree,
     indices: Any,
@@ -387,6 +406,9 @@ def lookup[TableTree: PyTree[jax.Array]](
     ) = sharding_lib.ShardingMode.MOD,
     combiner: PyTree[combiner_lib.Combiner | str] = combiner_lib.Combiner.SUM,
     strategy: PyTree[strategy_lib.LookupStrategy] | None = None,
+    quantization_config: PyTree[
+        quantization_lib.QuantizationConfig | None
+    ] = None,
 ) -> tuple[TableTree, Any]:
   """Unified forward embedding lookup across local and SPMD device meshes.
 
@@ -425,6 +447,11 @@ def lookup[TableTree: PyTree[jax.Array]](
       ``DedupedCsrLookupStrategy()``, ``RaggedLookupStrategy()``). A single
       strategy instance is broadcast across all tables when ``table`` is a
       PyTree. Defaults to ``DenseLookupStrategy()``.
+    quantization_config: Optional ``QuantizationConfig`` instance (e.g.,
+      ``FixedQuantizationConfig(...)`` or ``AbsmaxQuantizationConfig(...)``) or
+      a PyTree matching ``table`` (with ``None`` leaves for unquantized tables)
+      to apply pre-aggregation simulated quantization inside the SparseCore
+      region. Requires ``float32`` tables. ``None`` disables quantization.
 
   Returns:
     A ``(activations, residuals)`` tuple, where ``activations`` is the pooled
@@ -452,6 +479,19 @@ def lookup[TableTree: PyTree[jax.Array]](
       "combiner",
       is_single=is_single,
   )
+  quantization_configs = _broadcast_per_table(
+      tables,
+      quantization_config,
+      quantization_lib.QuantizationConfig,
+      "quantization_config",
+      is_single=is_single,
+      allow_none=True,
+  )
+  jax.tree.map(
+      _validate_quantization_config,
+      strategies,
+      quantization_configs,
+  )
   vocab_sizes = _get_vocab_sizes(tables)
   (
       table_shardings,
@@ -468,6 +508,7 @@ def lookup[TableTree: PyTree[jax.Array]](
       prepared_input: strategy_lib.PreparedInputs,
       table_strategy: strategy_lib.LookupStrategy,
       table_combiner: combiner_lib.Combiner | str,
+      table_quantization_config: quantization_lib.QuantizationConfig | None,
       vocab_size: int,
       num_shards: int,
       sharded_axis: str | tuple[str, ...],
@@ -487,6 +528,7 @@ def lookup[TableTree: PyTree[jax.Array]](
         sharded_axis=sharded_axis,
         combiner=table_combiner,
         sharding_mode=sharding_mode,
+        quantization_config=table_quantization_config,
     )
 
   def _sc_lookup(
@@ -499,6 +541,7 @@ def lookup[TableTree: PyTree[jax.Array]](
         prepared_inputs,
         strategies,
         combiners,
+        quantization_configs,
         vocab_sizes,
         num_shards_tree,
         sharded_axes,
@@ -935,6 +978,9 @@ def lookup_serving[TableTree: PyTree[jax.Array]](
         strategy_lib.OobPolicy.UNCHECKED
     ),
     strategy: PyTree[strategy_lib.ServingLookupStrategy | None] = None,
+    quantization_config: PyTree[
+        quantization_lib.QuantizationConfig | None
+    ] = None,
     **kwargs: Any,
 ) -> TableTree:
   """Convenience helper for forward-only serving lookup with fused gather-scatter.
@@ -979,6 +1025,9 @@ def lookup_serving[TableTree: PyTree[jax.Array]](
     strategy: Optional ``ServingLookupStrategy`` instance. Defaults to
       ``ServingLookupStrategy(batch_size, is_univalent, pad_value, oob_policy,
       vocab_size=table.shape[0])``.
+    quantization_config: Optional ``QuantizationConfig`` instance or PyTree
+      matching ``table`` for pre-aggregation simulated quantization. Requires
+      ``float32`` tables. ``None`` disables quantization.
     **kwargs: Additional arguments forwarded to ``lookup()``.
 
   Returns:
@@ -1070,5 +1119,6 @@ def lookup_serving[TableTree: PyTree[jax.Array]](
       indices[0] if is_single else indices,
       combiner=combiner,
       strategy=resolved_strategies[0] if is_single else resolved_strategies,
+      quantization_config=quantization_config,
       **kwargs,
   )[0]

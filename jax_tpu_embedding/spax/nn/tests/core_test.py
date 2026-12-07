@@ -580,6 +580,181 @@ class CoreTest(absltest.TestCase):
           optimizer=opt,
       )
 
+  def test_lookup_and_serving_quantized(self):
+    fixed_cfg = nn.FixedQuantizationConfig(
+        min_value=0.0, max_value=15.0, num_buckets=256
+    )
+    table = jnp.broadcast_to(
+        jnp.array([[0.0], [5.0], [16.0], [25.0]], dtype=jnp.float32), (4, 4)
+    )
+    expected = np.broadcast_to(
+        np.array([[15.0], [20.0]], dtype=np.float32), (2, 4)
+    )
+
+    dense_acts, _ = nn.lookup(
+        table,
+        jnp.array([[0, 2], [1, 3]], dtype=jnp.int32),
+        quantization_config=fixed_cfg,
+    )
+    np.testing.assert_allclose(dense_acts, expected, rtol=1e-5, atol=1e-5)
+
+    ragged_acts, _ = nn.lookup(
+        table,
+        (
+            jnp.array([0, 2, 1, 3], dtype=jnp.int32),
+            jnp.array([0, 2, 4], dtype=jnp.int32),
+        ),
+        strategy=nn.strategy.RaggedLookupStrategy(),
+        quantization_config=fixed_cfg,
+    )
+    np.testing.assert_allclose(ragged_acts, expected, rtol=1e-5, atol=1e-5)
+
+    serving_acts = nn.lookup_serving(
+        table,
+        jnp.array([0, 2, 1, 3], dtype=jnp.int32),
+        jnp.array([0, 0, 1, 1], dtype=jnp.int32),
+        batch_size=2,
+        quantization_config=fixed_cfg,
+    )
+    np.testing.assert_allclose(serving_acts, expected, rtol=1e-5, atol=1e-5)
+
+    # Trace-test DedupedCsrLookupStrategy (uses TPU-only `sc_sparse_gather`).
+    pad = int(jnp.iinfo(jnp.int32).max)
+    csr_jaxpr = jax.make_jaxpr(
+        lambda t, inp: nn.lookup(
+            t,
+            inp,
+            strategy=nn.strategy.DedupedCsrLookupStrategy(
+                local_batch_size=2,
+                max_ids_per_device=8,
+                max_unique_ids_per_device=8,
+            ),
+            quantization_config=fixed_cfg,
+        )[0]
+    )(
+        table,
+        (
+            jnp.array([3, 8, 8, 8, 8, 8, 8, 8], dtype=jnp.int32),
+            jnp.array([0, 1, 2] + [pad] * 5, dtype=jnp.int32),
+            jnp.array([0, 0, 1] + [pad] * 5, dtype=jnp.int32),
+            jnp.array([0.5, 0.5, 1.0] + [0.0] * 5, dtype=jnp.float32),
+        ),
+    )
+    self.assertIn("_simulate_fixed", str(csr_jaxpr))
+
+    absmax_cfg = nn.AbsmaxQuantizationConfig(num_buckets=256)
+    absmax_table = jnp.array(
+        [[2.0, -1.0, 0.5, -0.25], [0.0, 0.0, 0.0, 0.0]], dtype=jnp.float32
+    )
+    absmax_idx = jnp.array([[0, 1]], dtype=jnp.int32)
+    absmax_acts, _ = nn.lookup(
+        absmax_table, absmax_idx, quantization_config=absmax_cfg
+    )
+    np.testing.assert_allclose(
+        absmax_acts,
+        np.array([[2.0, -126.0 / 127.0, 64.0 / 127.0, -32.0 / 127.0]]),
+        rtol=1e-5,
+        atol=1e-5,
+    )
+    grad_table = jax.grad(
+        lambda t: jnp.sum(
+            nn.lookup(t, absmax_idx, quantization_config=absmax_cfg)[0]
+        )
+    )(absmax_table)
+    np.testing.assert_allclose(
+        grad_table, np.ones((2, 4), dtype=np.float32), rtol=1e-6
+    )
+
+  def test_lookup_quantized_mixed_pytree_and_hlo(self):
+    fixed_cfg = nn.FixedQuantizationConfig(
+        min_value=0.0, max_value=15.0, num_buckets=256
+    )
+    absmax_cfg = nn.AbsmaxQuantizationConfig(num_buckets=256)
+    table = jnp.array(
+        [[2.0, -1.0, 0.5, -0.25], [20.0, -10.0, 5.0, -2.5]], dtype=jnp.float32
+    )
+    idx = jnp.array([[0, 1]], dtype=jnp.int32)
+    tables = {"fixed": table, "absmax": table, "none": table}
+    indices = {"fixed": idx, "absmax": idx, "none": idx}
+    qconfigs = {"fixed": fixed_cfg, "absmax": absmax_cfg, "none": None}
+
+    forward_fn = jax.jit(
+        lambda t, i: nn.lookup(t, i, quantization_config=qconfigs)
+    )
+    acts, _ = forward_fn(tables, indices)
+    np.testing.assert_allclose(
+        acts["fixed"],
+        np.array([[17.0, 0.0, 5.0 + 9.0 / 17.0, 0.0]], dtype=np.float32),
+        rtol=1e-5,
+        atol=1e-5,
+    )
+    np.testing.assert_allclose(
+        acts["absmax"],
+        11.0
+        * np.array(
+            [[2.0, -126.0 / 127.0, 64.0 / 127.0, -32.0 / 127.0]],
+            dtype=np.float32,
+        ),
+        rtol=1e-5,
+        atol=1e-5,
+    )
+    np.testing.assert_allclose(
+        acts["none"],
+        np.array([[22.0, -11.0, 5.5, -2.75]], dtype=np.float32),
+        rtol=1e-5,
+        atol=1e-5,
+    )
+
+    hlo_text = forward_fn.lower(tables, indices).as_text("hlo")
+    sc_comps = {
+        name: body
+        for name, body in _parse_hlo_computations(hlo_text).items()
+        if "xla_metadata_call" in name
+    }
+    self.assertLen(sc_comps, 1)
+    sc_body = next(iter(sc_comps.values()))
+    self.assertIn("floor(", sc_body)
+    self.assertIn("clamp(", sc_body)
+    self.assertIn("reduce(", sc_body)
+
+  def test_lookup_quantized_validation_errors(self):
+    indices = jnp.array([[0, 1], [2, 3]], dtype=jnp.int32)
+    fixed_cfg = nn.FixedQuantizationConfig(
+        min_value=0.0, max_value=15.0, num_buckets=256
+    )
+
+    with self.assertRaisesRegex(TypeError, "quantization_config"):
+      nn.lookup(
+          jnp.ones((4, 8), dtype=jnp.float32),
+          indices,
+          quantization_config=cast(Any, (0.0, 15.0, 256)),
+      )
+
+    with self.assertRaisesRegex(ValueError, "PallasServingLookupStrategy"):
+      nn.lookup_serving(
+          jnp.ones((4, 8), dtype=jnp.float32),
+          jnp.array([0, 1], dtype=jnp.int32),
+          is_univalent=True,
+          strategy=nn.strategy.PallasServingLookupStrategy(is_univalent=True),
+          quantization_config=fixed_cfg,
+      )
+
+    with self.assertRaisesRegex(
+        ValueError, "Quantization is not supported for bfloat16"
+    ):
+      nn.lookup(
+          jnp.ones((4, 16), dtype=jnp.bfloat16),
+          indices,
+          quantization_config=fixed_cfg,
+      )
+
+    with self.assertRaisesRegex(ValueError, "1D scalar embeddings"):
+      nn.lookup(
+          jnp.ones((4, 1), dtype=jnp.float32),
+          indices,
+          quantization_config=nn.AbsmaxQuantizationConfig(num_buckets=256),
+      )
+
 
 if __name__ == "__main__":
   absltest.main()
