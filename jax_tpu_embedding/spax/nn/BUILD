@@ -87,9 +87,11 @@ py_library(
     type_checking = True,
     deps = [
         ":combiner",
+        ":quantization",
         ":sc_region",
         ":sharding",
         ":strategy",
+        "//jax_tpu_embedding/sparsecore/lib/nn:quantization_spec",
         "//jax_tpu_embedding/spax/optimizer:base",
         pypi_requirement("jax"),
     ],

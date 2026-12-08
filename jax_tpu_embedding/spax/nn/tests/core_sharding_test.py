@@ -27,6 +27,7 @@ from absl.testing import absltest
 import jax
 import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
+from jax_tpu_embedding.sparsecore.lib.nn import quantization_spec
 from jax_tpu_embedding.spax import nn
 from jax_tpu_embedding.spax import optimizer
 import numpy as np
@@ -178,6 +179,35 @@ class CoreShardingTest(absltest.TestCase):
         {"sharded": (8, 4), "replicated": (8, 4)},
     )
     self.assertIn("all-reduce", lowered.as_text("hlo"))
+
+  def test_lookup_sharded_with_per_table_quantization_config(self):
+    tables = {
+        "fixed": self.table,
+        "absmax": self.table,
+        "plain": self.table,
+    }
+    indices = {
+        "fixed": self.indices,
+        "absmax": self.indices,
+        "plain": self.indices,
+    }
+    qconfigs = {
+        "fixed": quantization_spec.FixedQuantizationConfig(
+            min_value=-5.0, max_value=5.0, num_buckets=256
+        ),
+        "absmax": quantization_spec.AbsmaxQuantizationConfig(num_buckets=256),
+        "plain": None,
+    }
+    lowered = jax.jit(
+        lambda t, i: nn.lookup(
+            t, i, mesh=self.mesh, sharding="shard", quantization_config=qconfigs
+        )[0]
+    ).lower(tables, indices)
+    hlo_text = lowered.as_text("hlo")
+    self.assertIn("floor(", hlo_text)
+    self.assertIn("clamp(", hlo_text)
+    self.assertIn("reduce(", hlo_text)
+    self.assertIn("ragged-all-to-all", hlo_text)
 
 
 if __name__ == "__main__":

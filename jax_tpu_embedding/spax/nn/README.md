@@ -36,7 +36,11 @@ distributed SPMD (`mesh` + `sharding`) execution, and execute in three phases:
             via `primitives.sc_gather` (or `primitives.sc_sparse_gather` over
             CSR row pointers in `DedupedCsrLookupStrategy`).
         4.  `exchange_vectors`: Routes gathered vectors back to the requesting
-            shards via SparseCore all-to-all.
+            shards via SparseCore all-to-all. When `quantization_config` is
+            provided, pre-aggregation simulated quantization
+            (`FixedQuantizationConfig` or `AbsmaxQuantizationConfig`) runs on
+            the returned vectors inside the same SparseCore region before
+            pooling.
         5.  `reduce_vectors`: Scatters and pools vectors into
             `[batch_size, embedding_dim]` activations via
             `primitives.sc_scatter`.

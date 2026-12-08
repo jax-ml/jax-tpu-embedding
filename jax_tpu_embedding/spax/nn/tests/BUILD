@@ -193,6 +193,7 @@ py_test(
     srcs = ["core_test.py"],
     type_checking = True,
     deps = [
+        "//jax_tpu_embedding/sparsecore/lib/nn:quantization_spec",
         "//jax_tpu_embedding/spax/nn",
         "//jax_tpu_embedding/spax/optimizer",
         pypi_requirement("absl/testing:absltest"),
@@ -206,6 +207,7 @@ py_test(
     srcs = ["core_sharding_test.py"],
     type_checking = True,
     deps = [
+        "//jax_tpu_embedding/sparsecore/lib/nn:quantization_spec",
         "//jax_tpu_embedding/spax/nn",
         "//jax_tpu_embedding/spax/optimizer",
         pypi_requirement("absl/testing:absltest"),
@@ -244,6 +246,23 @@ tpu_py_strict_test(
         "//third_party/jax:tpu_support",
         pypi_requirement("absl/testing:absltest"),
         pypi_requirement("absl/testing:parameterized"),
+        pypi_requirement("jax"),
+        pypi_requirement("jax/experimental:layout"),
+        pypi_requirement("numpy"),
+    ],
+)
+
+tpu_py_strict_test(
+    name = "quantization_tpu_test",
+    srcs = ["quantization_tpu_test.py"],
+    deps = [
+        "//jax_tpu_embedding/sparsecore/lib/nn:quantization_spec",
+        "//jax_tpu_embedding/spax/examples/sharded:toy_model_sharded_sparse_map_row",
+        "//jax_tpu_embedding/spax/nn",
+        "//jax_tpu_embedding/spax/optimizer",
+        "//jax_tpu_embedding/spax/testing",
+        "//third_party/jax:tpu_support",
+        pypi_requirement("absl/testing:absltest"),
         pypi_requirement("jax"),
         pypi_requirement("jax/experimental:layout"),
         pypi_requirement("numpy"),
