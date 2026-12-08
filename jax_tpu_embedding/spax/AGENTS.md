@@ -20,7 +20,8 @@ description rules.
 primitives, fused Pallas SparseCore kernels, a 5-stage embedding lookup/update
 engine, and fused optimizers. Table stacking, feature stacking, checkpoint
 resharding, and host input pipelines belong to higher-level frameworks (such as
-`jax_tpu_embedding.sparsecore`). Dependencies flow strictly downward:
+`jax_tpu_embedding.sparsecore`). Within SPAX, dependencies flow strictly
+downward:
 
 Package       | Role                                                                                                                                                                                                    | Depends on
 :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :---------
@@ -39,6 +40,10 @@ Package       | Role                                                            
     (e.g., a general keyword option or rank support), never encode strategy
     semantics. Prefer extending an existing primitive when the underlying HLO op
     is the same.
+*   Keep `spax/` -> `sparsecore/` dependencies one-way (`sparsecore/` must not
+    depend on `spax/`). `spax/` library targets may only import pure-Python
+    `sparsecore/` leaf targets limited to stdlib, `jax`, and `numpy` transitive
+    deps (extract shared code if needed; tests and examples are exempt).
 *   Every `BUILD` file defaults visibility to the `spax` package tree; only the
     6 top-level public API targets (`spax_lib`, `primitives`, `kernels`,
     `optimizer`, `nn`, `nn/strategy`) expose `//visibility:public`. Keep
