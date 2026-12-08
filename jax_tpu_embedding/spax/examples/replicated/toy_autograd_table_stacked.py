@@ -402,9 +402,9 @@ def main(argv):
         tc_train_state=os,
         embedding_variables=ev,
         pipeline_state=ps,
-        sc_fwd_function=sc_fwd_fn,  # pyrefly: ignore[bad-argument-type]
+        sc_fwd_function=sc_fwd_fn,
         tc_function=tc_fn,
-        sc_bwd_function=sc_bwd_fn,  # pyrefly: ignore[bad-argument-type]
+        sc_bwd_function=sc_bwd_fn,
         fake_tc_step=ft,
     )
 
@@ -448,7 +448,7 @@ def main(argv):
       pipeline_input=dummy_pipeline_input,
       tc_train_state=opt_states,
       embedding_variables=emb_variables,
-      sc_fwd_function=sc_fwd_fn,  # pyrefly: ignore[bad-argument-type]
+      sc_fwd_function=sc_fwd_fn,
       tc_function=tc_fn,
   )
 

@@ -89,6 +89,7 @@ class ScFwdStageFun(
       self,
       sparse_inputs: _SparseInput,
       embedding_variables: _EmbeddingVariables,
+      /,
   ) -> tuple[_EmbeddingActivations, _ScFwdAux]:
     """SparseCore forward pass function.
 
@@ -154,7 +155,8 @@ class ScBwdStageFun(
       sparse_inputs: _SparseInput,
       embedding_gradients: _EmbeddingGradients,
       embedding_variables: _EmbeddingVariables,
-      tc_aux: _TcAux | None = None,
+      tc_aux: _TcAux | None,
+      /,
   ) -> tuple[_EmbeddingVariables, _ScBwdAux]:
     """SparseCore backward pass function.
 
