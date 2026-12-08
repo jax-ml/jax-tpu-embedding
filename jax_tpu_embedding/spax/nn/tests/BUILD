@@ -31,6 +31,20 @@ py_test(
 )
 
 py_test(
+    name = "quantization_test",
+    srcs = ["quantization_test.py"],
+    type_checking = True,
+    deps = [
+        "//jax_tpu_embedding/sparsecore/lib/nn:quantization_spec",
+        "//jax_tpu_embedding/spax/nn:quantization",
+        pypi_requirement("absl/testing:absltest"),
+        pypi_requirement("absl/testing:parameterized"),
+        pypi_requirement("jax"),
+        pypi_requirement("numpy"),
+    ],
+)
+
+py_test(
     name = "sharding_test",
     srcs = ["sharding_test.py"],
     type_checking = True,

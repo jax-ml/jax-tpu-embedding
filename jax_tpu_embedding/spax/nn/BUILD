@@ -34,6 +34,16 @@ py_library(
 )
 
 py_library(
+    name = "quantization",
+    srcs = ["quantization.py"],
+    type_checking = True,
+    deps = [
+        "//jax_tpu_embedding/sparsecore/lib/nn:quantization_spec",
+        pypi_requirement("jax"),
+    ],
+)
+
+py_library(
     name = "sc_region",
     srcs = ["sc_region.py"],
     type_checking = True,
