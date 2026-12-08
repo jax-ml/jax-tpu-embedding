@@ -403,7 +403,7 @@ def main(argv):
         embedding_variables=ev,
         pipeline_state=ps,
         sc_fwd_function=sc_fwd_fn,  # pyrefly: ignore[bad-argument-type]
-        tc_function=tc_fn,  # pyrefly: ignore[bad-argument-type]
+        tc_function=tc_fn,
         sc_bwd_function=sc_bwd_fn,  # pyrefly: ignore[bad-argument-type]
         fake_tc_step=ft,
     )
@@ -449,7 +449,7 @@ def main(argv):
       tc_train_state=opt_states,
       embedding_variables=emb_variables,
       sc_fwd_function=sc_fwd_fn,  # pyrefly: ignore[bad-argument-type]
-      tc_function=tc_fn,  # pyrefly: ignore[bad-argument-type]
+      tc_function=tc_fn,
   )
 
   logging.info("Starting %d pipelined training steps...", num_steps + 2)

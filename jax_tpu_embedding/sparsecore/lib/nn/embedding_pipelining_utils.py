@@ -120,7 +120,8 @@ class TcStageFun(
       embedding_activations: _EmbeddingActivations,
       dense_inputs: _DenseInput,
       train_state: _TcTrainState,
-      sc_fwd_aux: _ScFwdAux | None = None,
+      sc_fwd_aux: _ScFwdAux | None,
+      /,
   ) -> tuple[_EmbeddingGradients, _PipelineOutput, _TcTrainState, _TcAux]:
     """TensorCore forward/backward pass function.
 

@@ -108,7 +108,7 @@ import dataclasses
 import functools
 import logging
 import os
-from typing import Any, Callable, Concatenate, Generic, NamedTuple, ParamSpec, TypeVar, cast
+from typing import Any, Callable, Concatenate, Generic, NamedTuple, ParamSpec, TypeVar, cast, overload
 
 from etils import epath
 import jax
@@ -232,12 +232,55 @@ def finalize_pipelining(
   return state, (carry, *res)
 
 
+# Direct wrapper form: auto_pipelining(fn, out_shardings=...).
+@overload
 def auto_pipelining(
     fn: Callable[FunctionArgs, FunctionResults],
     out_shardings: tuple[Any, ...],
     static_argnums: tuple[int, ...] = (),
 ) -> PipeliningFunction[FunctionArgs, FunctionResults]:
+  ...
+
+
+# Decorator-factory form: @auto_pipelining(out_shardings=...).
+@overload
+def auto_pipelining(
+    fn: None = None,
+    *,
+    out_shardings: tuple[Any, ...],
+    static_argnums: tuple[int, ...] = (),
+) -> Callable[
+    [Callable[FunctionArgs, FunctionResults]],
+    PipeliningFunction[FunctionArgs, FunctionResults],
+]:
+  ...
+
+
+def auto_pipelining(
+    fn: Callable[FunctionArgs, FunctionResults] | None = None,
+    out_shardings: tuple[Any, ...] = (),
+    static_argnums: tuple[int, ...] = (),
+) -> (
+    PipeliningFunction[FunctionArgs, FunctionResults]
+    | Callable[
+        [Callable[FunctionArgs, FunctionResults]],
+        PipeliningFunction[FunctionArgs, FunctionResults],
+    ]
+):
   """A decorator to transform a function for SparseCore pipelining."""
+  if fn is None:
+
+    def decorator(
+        target_fn: Callable[FunctionArgs, FunctionResults],
+    ) -> PipeliningFunction[FunctionArgs, FunctionResults]:
+      """Applies auto_pipelining to target_fn with captured options."""
+      return auto_pipelining(
+          target_fn,
+          out_shardings=out_shardings,
+          static_argnums=static_argnums,
+      )
+
+    return decorator
 
   def _build_runner(carry: object, args_2: tuple[object, ...]):
     """Compile the function if it's not compiled yet."""
@@ -264,10 +307,12 @@ def auto_pipelining(
 
   @functools.wraps(fn)
   def train_pipeline(state: EmbeddingPipeliningState, carry: object, *args_2):
+    """Runs a single pipelined training step."""
     runner = _build_runner(carry, args_2)
     return _run(runner, state, carry, args_2)
 
   def finalize_pipeline(state: EmbeddingPipeliningState, carry: object):
+    """Flushes the remaining pipelined stages after the final input batch."""
     assert state.args_1, (
         'Args_1 should not be None. This is likely caused by a bug in the'
         ' auto-pipelining system.'
