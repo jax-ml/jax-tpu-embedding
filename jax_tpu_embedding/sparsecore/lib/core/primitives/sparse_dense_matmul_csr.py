@@ -16,7 +16,7 @@
 from collections.abc import Sequence
 import functools
 import json
-from typing import Protocol, TypeAlias, TypedDict, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import jax
 from jax import core
@@ -28,38 +28,19 @@ from jax.interpreters import xla
 import jax.numpy as jnp
 from jax_tpu_embedding.sparsecore.lib.core import constants
 from jax_tpu_embedding.sparsecore.lib.core.primitives import utils
+from jax_tpu_embedding.sparsecore.lib.nn import quantization_spec
 import numpy as np
 
 
-class FixedQuantizationParams(TypedDict):
-  """Parameters for fixed-range quantization in backend config."""
-
-  min_value: float
-  max_value: float
-  num_buckets: int
-
-
-class FixedQuantizationBackendConfig(TypedDict):
-  """Backend config payload for fixed-range quantization."""
-
-  fixed: FixedQuantizationParams
-
-
-class AbsmaxQuantizationParams(TypedDict):
-  """Parameters for dynamic absmax quantization in backend config."""
-
-  num_buckets: int
-
-
-class AbsmaxQuantizationBackendConfig(TypedDict):
-  """Backend config payload for dynamic absmax quantization."""
-
-  absmax: AbsmaxQuantizationParams
-
-
-QuantizationBackendConfig: TypeAlias = (
-    FixedQuantizationBackendConfig | AbsmaxQuantizationBackendConfig
+FixedQuantizationParams = quantization_spec.FixedQuantizationParams
+FixedQuantizationBackendConfig = (
+    quantization_spec.FixedQuantizationBackendConfig
 )
+AbsmaxQuantizationParams = quantization_spec.AbsmaxQuantizationParams
+AbsmaxQuantizationBackendConfig = (
+    quantization_spec.AbsmaxQuantizationBackendConfig
+)
+QuantizationBackendConfig = quantization_spec.QuantizationBackendConfig
 
 
 @runtime_checkable

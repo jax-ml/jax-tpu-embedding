@@ -30,6 +30,7 @@ py_library(
     deps = [
         ":utils",
         "//jax_tpu_embedding/sparsecore/lib/core:constants",
+        "//jax_tpu_embedding/sparsecore/lib/nn:quantization_spec",
         pypi_requirement("jax"),
         pypi_requirement("jax/extend"),
         pypi_requirement("jax/extend/mlir:ir"),

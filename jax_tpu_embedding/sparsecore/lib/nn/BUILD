@@ -21,6 +21,16 @@ package(
 )
 
 py_library(
+    name = "quantization_spec",
+    srcs = ["quantization_spec.py"],
+    type_checking = True,
+    visibility = [
+        "//jax_tpu_embedding/sparsecore:__subpackages__",
+        "//jax_tpu_embedding/spax:__subpackages__",
+    ],
+)
+
+py_library(
     name = "slot_shape",
     srcs = [
         "slot_shape.py",
@@ -51,8 +61,8 @@ py_library(
     type_checking = True,
     deps = [
         ":custom_optimizer_lowering",
+        ":quantization_spec",
         ":slot_shape",
-        "//jax_tpu_embedding/sparsecore/lib/core/primitives:sparse_dense_matmul_csr",
         "//jax_tpu_embedding/sparsecore/lib/core/primitives:sparse_dense_matmul_grad_with_adagrad",
         "//jax_tpu_embedding/sparsecore/lib/core/primitives:sparse_dense_matmul_grad_with_adagrad_momentum",
         "//jax_tpu_embedding/sparsecore/lib/core/primitives:sparse_dense_matmul_grad_with_adam",

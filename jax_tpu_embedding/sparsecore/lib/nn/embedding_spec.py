@@ -24,7 +24,6 @@ from flax import struct
 import jax
 import jax.extend as jex
 import jax.numpy as jnp
-from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_csr
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_grad_with_adagrad
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_grad_with_adagrad_momentum
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_grad_with_adam
@@ -33,6 +32,7 @@ from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_grad_with_laprop
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_grad_with_sgd
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_optimizer_grad
+from jax_tpu_embedding.sparsecore.lib.nn import quantization_spec
 from jax_tpu_embedding.sparsecore.lib.nn import slot_shape
 
 # The default activation memory limit (2 MiB) per SparseCore for table stacking.
@@ -1309,103 +1309,6 @@ class StackedTableSpec(struct.PyTreeNode, eq=True, frozen=True, kw_only=True):
   """Optional quantization config for this stack. None disables quantization."""
 
 
-class QuantizationConfig(metaclass=abc.ABCMeta):
-  """Base class for embedding quantization configurations."""
-
-  __slots__ = ()
-
-  @abc.abstractmethod
-  def validate_table(
-      self, embedding_dim: int, table_name: str | None = None
-  ) -> None:
-    """Validates that this quantization config is compatible with the table."""
-    raise NotImplementedError
-
-  @abc.abstractmethod
-  def to_backend_config(
-      self,
-  ) -> sparse_dense_matmul_csr.QuantizationBackendConfig:
-    """Returns the backend config for this quantization config."""
-    raise NotImplementedError
-
-
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class FixedQuantizationConfig(QuantizationConfig):
-  """Fixed-range (static) quantization configuration."""
-
-  min_value: float
-  max_value: float
-  num_buckets: int = 256
-
-  def __post_init__(self):
-    if self.num_buckets < 2:
-      raise ValueError(f"num_buckets must be >= 2, got {self.num_buckets}.")
-    if self.min_value >= self.max_value:
-      raise ValueError(
-          "Fixed quantization requires min_value < max_value, got "
-          f"{self.min_value} and {self.max_value}."
-      )
-
-  @property
-  def supports_scalar_embeddings(self) -> bool:
-    return True
-
-  @override
-  def validate_table(
-      self, embedding_dim: int, table_name: str | None = None
-  ) -> None:
-    """Validates that this quantization config is compatible with the table."""
-    del embedding_dim, table_name
-
-  @override
-  def to_backend_config(
-      self,
-  ) -> sparse_dense_matmul_csr.FixedQuantizationBackendConfig:
-    return {
-        "fixed": {
-            "min_value": self.min_value,
-            "max_value": self.max_value,
-            "num_buckets": self.num_buckets,
-        }
-    }
-
-
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class AbsmaxQuantizationConfig(QuantizationConfig):
-  """Dynamic-range (absmax) quantization configuration."""
-
-  num_buckets: int = 256
-
-  def __post_init__(self):
-    # The symmetric integer bound is floor((num_buckets - 1) / 2), which must be
-    # positive for the scale to be well-defined.
-    if self.num_buckets < 3:
-      raise ValueError(f"num_buckets must be >= 3, got {self.num_buckets}.")
-
-  @property
-  def supports_scalar_embeddings(self) -> bool:
-    return False
-
-  @override
-  def validate_table(
-      self, embedding_dim: int, table_name: str | None = None
-  ) -> None:
-    """Validates that this quantization config is compatible with the table."""
-    if embedding_dim == 1:
-      table_suffix = (
-          f" (table '{table_name}' has embedding_dim=1)" if table_name else ""
-      )
-      raise ValueError(
-          "Dynamic quantization (absmax) is not supported for 1D scalar"
-          f" embeddings{table_suffix}."
-      )
-
-  @override
-  def to_backend_config(
-      self,
-  ) -> sparse_dense_matmul_csr.AbsmaxQuantizationBackendConfig:
-    return {
-        "absmax": {
-            "num_buckets": self.num_buckets,
-        }
-    }
+QuantizationConfig = quantization_spec.QuantizationConfig
+FixedQuantizationConfig = quantization_spec.FixedQuantizationConfig
+AbsmaxQuantizationConfig = quantization_spec.AbsmaxQuantizationConfig
