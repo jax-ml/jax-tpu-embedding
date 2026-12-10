@@ -90,3 +90,42 @@ tpu_py_strict_test(
         pypi_requirement("numpy"),
     ],
 )
+
+tpu_py_strict_test(
+    name = "toy_model_sharded_pipelined_test",
+    srcs = ["toy_model_sharded_pipelined.py"],
+    args = [
+        # "--vmodule=toy_model_sharded_pipelined=1",
+    ],
+    main = "toy_model_sharded_pipelined.py",
+    deps = [
+        "//jax_tpu_embedding/sparsecore/lib/nn:embedding_pipelining_utils",
+        "//jax_tpu_embedding/spax/nn",
+        "//jax_tpu_embedding/spax/optimizer",
+        "//third_party/jax:tpu_support",
+        pypi_requirement("absl:app"),
+        pypi_requirement("absl/logging"),
+        pypi_requirement("jax"),
+        pypi_requirement("jax/experimental:layout"),
+        pypi_requirement("numpy"),
+    ],
+)
+
+py_binary(
+    name = "toy_model_sharded_pipelined",
+    srcs = ["toy_model_sharded_pipelined.py"],
+    args = [
+        "--alsologtostderr",
+    ],
+    type_checking = True,
+    deps = [
+        "//jax_tpu_embedding/sparsecore/lib/nn:embedding_pipelining_utils",
+        "//jax_tpu_embedding/spax/nn",
+        "//jax_tpu_embedding/spax/optimizer",
+        pypi_requirement("absl:app"),
+        pypi_requirement("absl/logging"),
+        pypi_requirement("jax"),
+        pypi_requirement("jax/experimental:layout"),
+        pypi_requirement("numpy"),
+    ],
+)
