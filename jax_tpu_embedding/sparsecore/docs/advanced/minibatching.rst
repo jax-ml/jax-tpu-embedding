@@ -115,11 +115,11 @@ and ``round_up(max_unique_ids_per_partition, hbm_word_size_in_4b) * num_partitio
 excess IDs are dropped when ``allow_id_dropping=True`` and fail fatally when ``False``).
 When Megacore CSR is enabled, ``MinibatchingMode.HOST`` is not supported and
 ``MinibatchingMode.DEVICE`` enforces HBM-word-aligned aggregate per-device
-limits (``round_up(max_ids_per_partition, hbm_word_size_in_4b) * num_scs *
-num_sc_per_device`` aligned IDs and ``global_device_count *
-round_up(max_unique_ids_per_partition * num_sc_per_device,
-hbm_word_size_in_4b)`` aligned unique IDs across destination devices, with the
-same ``allow_id_dropping`` behavior).
+limits (``global_device_count * round_up(max_ids_per_partition *
+num_sc_per_device ** 2, hbm_word_size_in_4b)`` aligned IDs and
+``global_device_count * round_up(max_unique_ids_per_partition *
+num_sc_per_device ** 2, hbm_word_size_in_4b)`` aligned unique IDs across
+destination devices, with the same ``allow_id_dropping`` behavior).
 
 Performance Considerations
 --------------------------

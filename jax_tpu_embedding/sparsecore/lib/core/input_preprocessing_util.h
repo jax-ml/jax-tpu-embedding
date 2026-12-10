@@ -809,17 +809,17 @@ struct MegacoreCsrOptions {
   // Row stride used to linearize embedding IDs as
   // `dest_sc * rows_per_sc + row_in_sc`. Unused if `num_sc_per_device == 1`.
   int rows_per_sc = 0;
-  // In `kDisabled` mode, per-destination-device ID limit
-  // (`max_ids_per_partition * num_sc_per_device`). In `kDevice` mode,
-  // aggregate aligned ID limit across destination devices
-  // (`RoundUpTo(max_ids_per_partition, hbm_word_size_in_4b) * num_scs *
-  // num_sc_per_device`).
+  // Per-destination-device ID limit
+  // (`max_ids_per_partition * num_sc_per_device * num_sc_per_device`). In
+  // `kDevice` mode, the local device's aggregate aligned ID limit across
+  // destination devices is derived as
+  // `global_device_count * RoundUpTo(max_ids_per_device, hbm_word_size_in_4b)`.
   int32_t max_ids_per_device = std::numeric_limits<int32_t>::max();
-  // In `kDisabled` mode, per-destination-device unique-ID limit
-  // (`max_unique_ids_per_partition * num_sc_per_device`). In `kDevice` mode,
-  // aggregate aligned unique-ID limit across destination devices
-  // (`global_device_count * RoundUpTo(max_unique_ids_per_partition *
-  // num_sc_per_device, hbm_word_size_in_4b)`).
+  // Per-destination-device unique-ID limit
+  // (`max_unique_ids_per_partition * num_sc_per_device * num_sc_per_device`).
+  // In `kDevice` mode, the local device's aggregate aligned unique-ID limit
+  // across destination devices is derived as `global_device_count *
+  // RoundUpTo(max_unique_ids_per_device, hbm_word_size_in_4b)`.
   int32_t max_unique_ids_per_device = std::numeric_limits<int32_t>::max();
 };
 

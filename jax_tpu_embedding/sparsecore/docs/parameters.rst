@@ -81,8 +81,8 @@ final size per SparseCore is ``suggested_coo_buffer_size_per_sc`` (and
     operate at the chip (device) level rather than per SparseCore:
 
     * In ``MinibatchingMode.DISABLED``, each destination device row is bounded
-      by ``max_ids_per_partition * num_sc_per_device`` and
-      ``max_unique_ids_per_partition * num_sc_per_device``.
+      by ``max_ids_per_partition * num_sc_per_device ** 2`` and
+      ``max_unique_ids_per_partition * num_sc_per_device ** 2``.
     * In ``MinibatchingMode.DEVICE``, aggregate per-device limits apply
       (see :doc:`Minibatching <advanced/minibatching>`).
     * Unlike per-SparseCore CSR, inter-row alignment gaps and trailing COO

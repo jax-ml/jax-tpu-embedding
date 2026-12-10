@@ -2418,13 +2418,13 @@ TEST(MegacoreCsrTest, DeviceMinibatchingExemptsFromPerScAlignedIdLimits) {
   // With max_ids_per_partition = 8 and max_unique_ids_per_partition = 8, a
   // non-Megacore table caps each SparseCore at RoundUpTo(8, 8) * 4 = 32 aligned
   // slots, whereas Megacore CSR in kDevice mode caps the local device total at
-  // RoundUpTo(8, 8) * 4 * 2 = 64 IDs and 2 * RoundUpTo(8 * 2, 8) = 32 aligned
-  // unique IDs across destination devices. Place 9 distinct IDs on global_sc_id
-  // 0, 1 on global_sc_id 1 (10 on device 0, aligned to 16), and 9 on
-  // global_sc_id 2 (9 on device 1, aligned to 16) in sample 0 so SparseCore 0
-  // uses 16 + 8 + 16 = 40 > 32 aligned ID and unique-ID slots while staying
-  // within the Megacore aggregate limits (16 + 16 = 32 <= 64 aligned IDs,
-  // 16 + 16 = 32 <= 32 aligned unique IDs).
+  // 2 * RoundUpTo(8 * 4, 8) = 64 aligned IDs and 64 aligned unique IDs across
+  // destination devices. Place 9 distinct IDs on global_sc_id 0, 1 on
+  // global_sc_id 1 (10 on device 0, aligned to 16), and 9 on global_sc_id 2
+  // (9 on device 1, aligned to 16) in sample 0 so SparseCore 0 uses
+  // 16 + 8 + 16 = 40 > 32 aligned ID and unique-ID slots while staying within
+  // the Megacore aggregate limits (16 + 16 = 32 <= 64 aligned IDs and unique
+  // IDs).
   std::vector<int64_t> sample_0;
   for (int i = 0; i < 9; ++i) {
     sample_0.push_back(i * 4);
@@ -2689,7 +2689,7 @@ TEST(MegacoreCsrTest, DropsIdsWhenMaxIdsPerDeviceExceeded) {
       .allow_id_dropping = true,
       .minibatching_mode = MinibatchingMode::kDisabled,
   };
-  // max_ids_per_partition = 2 => max_ids_per_device = 4.
+  // max_ids_per_partition = 1 => max_ids_per_device = 1 * 2^2 = 4.
   // Device 0 (global_sc_id 0 and 1) has 5 elements on SC 0 and 2 on SC 1; keeps
   // the first 4 from SC 0 and drops 3. Device 1 keeps both of its elements.
   std::vector<std::unique_ptr<AbstractInputBatch>> input_batches;
@@ -2701,7 +2701,7 @@ TEST(MegacoreCsrTest, DropsIdsWhenMaxIdsPerDeviceExceeded) {
           {{"megacore_table",
             {FeatureMetadataInStack(
                 /*name=*/"feature_0", /*feature_index=*/0,
-                /*max_ids_per_partition=*/2,
+                /*max_ids_per_partition=*/1,
                 /*max_unique_ids_per_partition=*/4,
                 /*row_offset=*/0, /*col_offset=*/0, /*col_shift=*/0,
                 /*batch_size=*/4,
@@ -2742,12 +2742,14 @@ TEST(MegacoreCsrTest, DropsIdsWhenMaxUniqueIdsPerDeviceExceeded) {
       .allow_id_dropping = true,
       .minibatching_mode = MinibatchingMode::kDisabled,
   };
-  // max_unique_ids_per_partition = 1 => max_unique_ids_per_device = 2.
-  // Device 0 keeps all 5 elements for its first 2 unique IDs (col_ids 0 and 4)
-  // and drops the 2 elements for col_ids 8 and 1. Device 1 keeps its 2 IDs.
+  // max_unique_ids_per_partition = 1 =>
+  // max_unique_ids_per_device = 1 * 2^2 = 4.
+  // Device 0 keeps all 7 elements for its first 4 unique IDs (col_ids 0, 4, 8,
+  // 12) and drops the 2 elements for col_ids 16 and 1. Device 1 keeps its 2
+  // IDs.
   std::vector<std::unique_ptr<AbstractInputBatch>> input_batches;
-  input_batches.push_back(
-      CreateInputBatchFromSamples({{0, 4, 8}, {0, 1}, {0, 4}, {2, 7}}));
+  input_batches.push_back(CreateInputBatchFromSamples(
+      {{0, 4, 8, 12, 16}, {0, 1}, {0, 4}, {2, 7}}));
 
   absl::flat_hash_map<std::string, std::vector<FeatureMetadataInStack>>
       stacked_tables(
@@ -2775,14 +2777,14 @@ TEST(MegacoreCsrTest, DropsIdsWhenMaxUniqueIdsPerDeviceExceeded) {
   const MatrixXf& gains = output.lhs_gains.at("megacore_table");
 
   EXPECT_THAT(absl::MakeConstSpan(row_pointers.data(), row_pointers.size()),
-              ElementsAreArray({5, 10, 16, 16, 16, 16, 16, 16}));
+              ElementsAreArray({7, 10, 16, 16, 16, 16, 16, 16}));
   EXPECT_THAT(absl::MakeConstSpan(embedding_ids.data(), 16),
-              ElementsAre(0, 0, 0, 1, 1, _, _, _, 0, 11, _, _, _, _, _, _));
+              ElementsAre(0, 0, 0, 1, 1, 2, 3, _, 0, 11, _, _, _, _, _, _));
   EXPECT_THAT(absl::MakeConstSpan(sample_ids.data(), 16),
-              ElementsAre(0, 1, 2, 0, 2, _, _, _, 3, 3, _, _, _, _, _, _));
+              ElementsAre(0, 1, 2, 0, 2, 0, 0, _, 3, 3, _, _, _, _, _, _));
   EXPECT_THAT(absl::MakeConstSpan(gains.data(), 16),
-              ElementsAre(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, _, _, _, 1.0f, 1.0f, _,
-                          _, _, _, _, _));
+              ElementsAre(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, _, 1.0f,
+                          1.0f, _, _, _, _, _, _));
 }
 
 TEST(MegacoreCsrTest, PreservesDuplicatesWhenDeviceIdsExceedMaxUniqueIds) {
@@ -2795,8 +2797,9 @@ TEST(MegacoreCsrTest, PreservesDuplicatesWhenDeviceIdsExceedMaxUniqueIds) {
       .allow_id_dropping = true,
       .minibatching_mode = MinibatchingMode::kDisabled,
   };
-  // max_unique_ids_per_partition = 1 => max_unique_ids_per_device = 2.
-  // Device 0 receives 6 total elements (> 2, triggering the merged unique-ID
+  // max_unique_ids_per_partition = 1 =>
+  // max_unique_ids_per_device = 1 * 2^2 = 4.
+  // Device 0 receives 6 total elements (> 4, triggering the merged unique-ID
   // counting path) across 2 unique col_ids {0, 1}, so no IDs should be dropped.
   std::vector<std::unique_ptr<AbstractInputBatch>> input_batches;
   input_batches.push_back(
@@ -2839,8 +2842,8 @@ TEST(MegacoreCsrTest, PreservesDuplicatesWhenDeviceIdsExceedMaxUniqueIds) {
 }
 
 TEST(MegacoreCsrTest, EnforcesPerDeviceLimitsInsteadOfPerPartitionLimits) {
-  // 1 device with 2 SparseCores: max_ids_per_device = 4,
-  // max_unique_ids_per_device = 2.
+  // 1 device with 2 SparseCores: max_ids_per_device = 2 * 2^2 = 8,
+  // max_unique_ids_per_device = 1 * 2^2 = 4.
   absl::flat_hash_map<std::string, std::vector<FeatureMetadataInStack>>
       stacked_tables(
           {{"megacore_table",
@@ -2854,10 +2857,10 @@ TEST(MegacoreCsrTest, EnforcesPerDeviceLimitsInsteadOfPerPartitionLimits) {
                 /*max_col_id=*/9,
                 /*enable_megacore_csr=*/true)}}});
 
-  // Samples 0 and 1 (both on local SC 0) send 4 elements across 2 unique IDs
-  // {0, 2} to dest SC 0. This exceeds the single-SC partition limits (4 > 2 IDs
-  // and 2 > 1 unique IDs), but fits within the merged device limits (4 <= 4 IDs
-  // and 2 <= 2 unique IDs).
+  // Samples 0 and 1 (both on local SC 0) send 8 elements across 4 unique IDs
+  // {0, 2, 4, 6} to dest SC 0. This exceeds the single-SC partition limits
+  // (8 > 2 IDs and 4 > 1 unique IDs), but fits within the merged device limits
+  // (8 <= 8 IDs and 4 <= 4 unique IDs).
   for (const bool allow_id_dropping : {false, true}) {
     PreprocessSparseDenseMatmulInputOptions options{
         .local_device_count = 1,
@@ -2870,7 +2873,7 @@ TEST(MegacoreCsrTest, EnforcesPerDeviceLimitsInsteadOfPerPartitionLimits) {
     };
     std::vector<std::unique_ptr<AbstractInputBatch>> input_batches;
     input_batches.push_back(
-        CreateInputBatchFromSamples({{0, 2}, {0, 2}, {}, {}}));
+        CreateInputBatchFromSamples({{0, 2, 4, 6}, {0, 2, 4, 6}, {}, {}}));
 
     TF_ASSERT_OK_AND_ASSIGN(
         PreprocessSparseDenseMatmulOutput output,
@@ -2878,11 +2881,11 @@ TEST(MegacoreCsrTest, EnforcesPerDeviceLimitsInsteadOfPerPartitionLimits) {
                                          stacked_tables, options));
     EXPECT_EQ(output.stats.dropped_id_count.at("megacore_table"), 0);
     EXPECT_THAT(absl::MakeConstSpan(
-                    output.lhs_embedding_ids.at("megacore_table").data(), 4),
-                ElementsAre(0, 0, 1, 1));
+                    output.lhs_embedding_ids.at("megacore_table").data(), 8),
+                ElementsAre(0, 0, 1, 1, 2, 2, 3, 3));
     EXPECT_THAT(absl::MakeConstSpan(
-                    output.lhs_sample_ids.at("megacore_table").data(), 4),
-                ElementsAre(0, 1, 0, 1));
+                    output.lhs_sample_ids.at("megacore_table").data(), 8),
+                ElementsAre(0, 1, 0, 1, 0, 1, 0, 1));
   }
 
   GTEST_FLAG_SET(death_test_style, "threadsafe");
@@ -2898,25 +2901,25 @@ TEST(MegacoreCsrTest, EnforcesPerDeviceLimitsInsteadOfPerPartitionLimits) {
   {
     std::vector<std::unique_ptr<AbstractInputBatch>> input_batches;
     input_batches.push_back(
-        CreateInputBatchFromSamples({{0, 2}, {0, 2}, {0}, {}}));
+        CreateInputBatchFromSamples({{0, 2, 4, 6}, {0, 2, 4, 6}, {0}, {}}));
     EXPECT_DEATH(PreprocessSparseDenseMatmulInput(absl::MakeSpan(input_batches),
                                                   stacked_tables,
                                                   no_drop_options)
                      .IgnoreError(),
-                 "Observed max ids per device: 5 for table: megacore_table is "
-                 "greater than the set max ids per device: 4");
+                 "Observed max ids per device: 9 for table: megacore_table is "
+                 "greater than the set max ids per device: 8");
   }
   {
     std::vector<std::unique_ptr<AbstractInputBatch>> input_batches;
     input_batches.push_back(
-        CreateInputBatchFromSamples({{0, 2}, {0, 4}, {}, {}}));
+        CreateInputBatchFromSamples({{0, 2, 4, 6}, {0, 8}, {}, {}}));
     EXPECT_DEATH(PreprocessSparseDenseMatmulInput(absl::MakeSpan(input_batches),
                                                   stacked_tables,
                                                   no_drop_options)
                      .IgnoreError(),
-                 "Observed max unique ids per device: 3 for table: "
+                 "Observed max unique ids per device: 5 for table: "
                  "megacore_table is greater than the set max unique ids per "
-                 "device: 2");
+                 "device: 4");
   }
   {
     // Verify unique IDs are still counted past `coo_end` when the static COO
@@ -2938,32 +2941,34 @@ TEST(MegacoreCsrTest, EnforcesPerDeviceLimitsInsteadOfPerPartitionLimits) {
     for (int i = 0; i < 128; ++i) {
       samples[i] = {0};
     }
-    samples[128] = {2, 4};
+    samples[128] = {2, 4, 6, 8};
     std::vector<std::unique_ptr<AbstractInputBatch>> input_batches;
     input_batches.push_back(CreateInputBatchFromSamples(samples));
     EXPECT_DEATH(PreprocessSparseDenseMatmulInput(absl::MakeSpan(input_batches),
                                                   small_buffer_tables,
                                                   no_drop_options)
                      .IgnoreError(),
-                 "Observed max unique ids per device: 3 for table: "
+                 "Observed max unique ids per device: 5 for table: "
                  "megacore_table is greater than the set max unique ids per "
-                 "device: 2");
+                 "device: 4");
   }
 }
 
 TEST(MegacoreCsrTest, DeviceMinibatchingAllowsSkewedIdsWithinAggregateLimits) {
   // 2 devices * 2 SCs/device = 4 global SCs, hbm_word_size_in_4b = 8:
-  // max_ids_per_partition = 2 => max_ids_per_device = 8 * 4 * 2 = 64,
-  // max_unique_ids_per_partition = 1 =>
-  //   max_unique_ids_per_device = 2 * RoundUpTo(1 * 2, 8) = 16.
-  // Skewed 16 distinct IDs on device 0 exceed per-destination limits (4 IDs,
-  // 2 unique) but fit aggregate limits (16 <= 64 IDs, 16 <= 16 aligned unique).
+  // max_ids_per_partition = 4 =>
+  //   max_aligned_ids = 2 * RoundUpTo(4 * 2^2, 8) = 32,
+  // max_unique_ids_per_partition = 4 =>
+  //   max_aligned_unique_ids = 2 * RoundUpTo(4 * 2^2, 8) = 32.
+  // Skewed 32 distinct IDs on device 0 exceed per-destination limits (16 IDs,
+  // 16 unique) but fit aggregate limits (32 <= 32 IDs, 32 <= 32 aligned
+  // unique).
   const absl::flat_hash_map<std::string, std::vector<FeatureMetadataInStack>>
       stacked_tables(
           {{"megacore_table",
             {FeatureMetadataInStack(
                 /*name=*/"feature_0", /*feature_index=*/0,
-                /*max_ids_per_partition=*/2, /*max_unique_ids_per_partition=*/1,
+                /*max_ids_per_partition=*/4, /*max_unique_ids_per_partition=*/4,
                 /*row_offset=*/0, /*col_offset=*/0, /*col_shift=*/0,
                 /*batch_size=*/4,
                 /*suggested_coo_buffer_size_per_device=*/128, RowCombiner::kSum,
@@ -2977,9 +2982,9 @@ TEST(MegacoreCsrTest, DeviceMinibatchingAllowsSkewedIdsWithinAggregateLimits) {
       .allow_id_dropping = false,
       .minibatching_mode = MinibatchingMode::kDevice,
   };
-  std::vector<int64_t> skewed_ids(16);
-  std::vector<int> expected_emb_ids(16);
-  for (int i = 0; i < 16; ++i) {
+  std::vector<int64_t> skewed_ids(32);
+  std::vector<int> expected_emb_ids(32);
+  for (int i = 0; i < 32; ++i) {
     skewed_ids[i] = i * 4;
     expected_emb_ids[i] = i;
   }
@@ -2991,23 +2996,26 @@ TEST(MegacoreCsrTest, DeviceMinibatchingAllowsSkewedIdsWithinAggregateLimits) {
                            absl::MakeSpan(batches), stacked_tables, options));
   EXPECT_EQ(output.stats.dropped_id_count.at("megacore_table"), 0);
   EXPECT_THAT(absl::MakeConstSpan(
-                  output.lhs_embedding_ids.at("megacore_table").data(), 16),
+                  output.lhs_embedding_ids.at("megacore_table").data(), 32),
               ElementsAreArray(expected_emb_ids));
 }
 
 TEST(MegacoreCsrTest, DeviceMinibatchingDropsIdsOnAggregateAlignedIdOverflow) {
   // 2 devices * 2 SCs/device = 4 global SCs, hbm_word_size_in_4b = 8:
-  // max_ids_per_device = 8 * 4 * 2 = 64, max_unique_ids_per_device = 16.
-  // 41 on device 0 + 23 on device 1 have unaligned sum 64 <= 64, but aligned
-  // sum 48 + 24 = 72 > 64 (aligned unique IDs = 8 + 8 = 16 <= 16).
+  // max_ids_per_partition = 3 =>
+  //   max_aligned_ids = 2 * RoundUpTo(3 * 2^2, 8) = 32,
+  // max_unique_ids_per_partition = 1 =>
+  //   max_aligned_unique_ids = 2 * RoundUpTo(1 * 2^2, 8) = 16.
+  // 17 on device 0 + 15 on device 1 have unaligned sum 32 <= 32, but aligned
+  // sum 24 + 16 = 40 > 32 (aligned unique IDs = 8 + 8 = 16 <= 16).
   const absl::flat_hash_map<std::string, std::vector<FeatureMetadataInStack>>
       stacked_tables(
           {{"megacore_table",
             {FeatureMetadataInStack(
                 /*name=*/"feature_0", /*feature_index=*/0,
-                /*max_ids_per_partition=*/2, /*max_unique_ids_per_partition=*/1,
+                /*max_ids_per_partition=*/3, /*max_unique_ids_per_partition=*/1,
                 /*row_offset=*/0, /*col_offset=*/0, /*col_shift=*/0,
-                /*batch_size=*/68,
+                /*batch_size=*/36,
                 /*suggested_coo_buffer_size_per_device=*/128, RowCombiner::kSum,
                 /*max_col_id=*/99, /*enable_megacore_csr=*/true)}}});
   const PreprocessSparseDenseMatmulInputOptions options{
@@ -3019,9 +3027,9 @@ TEST(MegacoreCsrTest, DeviceMinibatchingDropsIdsOnAggregateAlignedIdOverflow) {
       .allow_id_dropping = true,
       .minibatching_mode = MinibatchingMode::kDevice,
   };
-  std::vector<std::vector<int64_t>> overflow_samples(68);
-  for (int i = 0; i < 41; ++i) overflow_samples[i] = {0};
-  for (int i = 41; i < 64; ++i) overflow_samples[i] = {2};
+  std::vector<std::vector<int64_t>> overflow_samples(36);
+  for (int i = 0; i < 17; ++i) overflow_samples[i] = {0};
+  for (int i = 17; i < 32; ++i) overflow_samples[i] = {2};
   std::vector<std::unique_ptr<AbstractInputBatch>> batches;
   batches.push_back(CreateInputBatchFromSamples(overflow_samples));
 
@@ -3031,21 +3039,21 @@ TEST(MegacoreCsrTest, DeviceMinibatchingDropsIdsOnAggregateAlignedIdOverflow) {
   EXPECT_EQ(output.stats.dropped_id_count.at("megacore_table"), 7);
   const MatrixXi& row_pointers = output.lhs_row_pointers.at("megacore_table");
   EXPECT_THAT(absl::MakeConstSpan(row_pointers.data(), row_pointers.size()),
-              ElementsAreArray({41, 64, 64, 64, 64, 64, 64, 64}));
+              ElementsAreArray({17, 32, 32, 32, 32, 32, 32, 32}));
 }
 
 TEST(MegacoreCsrTest, DeviceMinibatchingDiesOnAggregateAlignedIdOverflow) {
-  // 41 on device 0 + 23 on device 1 have unaligned sum 64 <= 64, but aligned
-  // sum 48 + 24 = 72 > 64.
+  // 17 on device 0 + 15 on device 1 have unaligned sum 32 <= 32, but aligned
+  // sum 24 + 16 = 40 > 32.
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const absl::flat_hash_map<std::string, std::vector<FeatureMetadataInStack>>
       stacked_tables(
           {{"megacore_table",
             {FeatureMetadataInStack(
                 /*name=*/"feature_0", /*feature_index=*/0,
-                /*max_ids_per_partition=*/2, /*max_unique_ids_per_partition=*/1,
+                /*max_ids_per_partition=*/3, /*max_unique_ids_per_partition=*/1,
                 /*row_offset=*/0, /*col_offset=*/0, /*col_shift=*/0,
-                /*batch_size=*/68,
+                /*batch_size=*/36,
                 /*suggested_coo_buffer_size_per_device=*/128, RowCombiner::kSum,
                 /*max_col_id=*/99, /*enable_megacore_csr=*/true)}}});
   const PreprocessSparseDenseMatmulInputOptions options{
@@ -3057,9 +3065,9 @@ TEST(MegacoreCsrTest, DeviceMinibatchingDiesOnAggregateAlignedIdOverflow) {
       .allow_id_dropping = false,
       .minibatching_mode = MinibatchingMode::kDevice,
   };
-  std::vector<std::vector<int64_t>> overflow_samples(68);
-  for (int i = 0; i < 41; ++i) overflow_samples[i] = {0};
-  for (int i = 41; i < 64; ++i) overflow_samples[i] = {2};
+  std::vector<std::vector<int64_t>> overflow_samples(36);
+  for (int i = 0; i < 17; ++i) overflow_samples[i] = {0};
+  for (int i = 17; i < 32; ++i) overflow_samples[i] = {2};
   std::vector<std::unique_ptr<AbstractInputBatch>> batches;
   batches.push_back(CreateInputBatchFromSamples(overflow_samples));
 
@@ -3067,20 +3075,24 @@ TEST(MegacoreCsrTest, DeviceMinibatchingDiesOnAggregateAlignedIdOverflow) {
       PreprocessSparseDenseMatmulInput(absl::MakeSpan(batches), stacked_tables,
                                        options)
           .IgnoreError(),
-      "Observed aligned ids per device: 72 for table: megacore_table is "
-      "greater than the set aligned ids per device: 64");
+      "Observed aligned ids per device: 40 for table: megacore_table is "
+      "greater than the set aligned ids per device: 32");
 }
 
 TEST(MegacoreCsrTest,
      DeviceMinibatchingDropsIdsOnAggregateAlignedUniqueIdOverflow) {
-  // 9 on device 0 + 1 on device 1 have unaligned sum 10 <= 16, but aligned sum
-  // 16 + 8 = 24 > 16.
+  // 2 devices * 2 SCs/device = 4 global SCs, hbm_word_size_in_4b = 8:
+  // max_ids_per_partition = 8 => max_aligned_ids = 2 * RoundUpTo(32, 8) = 64
+  // max_unique_ids_per_partition = 4 =>
+  //   max_aligned_unique_ids = 2 * RoundUpTo(16, 8) = 32.
+  // 25 on device 0 + 1 on device 1 have unaligned sum 26 <= 32, but aligned sum
+  // 32 + 8 = 40 > 32 (aligned IDs = 40 <= 64).
   const absl::flat_hash_map<std::string, std::vector<FeatureMetadataInStack>>
       stacked_tables(
           {{"megacore_table",
             {FeatureMetadataInStack(
                 /*name=*/"feature_0", /*feature_index=*/0,
-                /*max_ids_per_partition=*/2, /*max_unique_ids_per_partition=*/1,
+                /*max_ids_per_partition=*/8, /*max_unique_ids_per_partition=*/4,
                 /*row_offset=*/0, /*col_offset=*/0, /*col_shift=*/0,
                 /*batch_size=*/4,
                 /*suggested_coo_buffer_size_per_device=*/128, RowCombiner::kSum,
@@ -3094,9 +3106,13 @@ TEST(MegacoreCsrTest,
       .allow_id_dropping = true,
       .minibatching_mode = MinibatchingMode::kDevice,
   };
-  std::vector<int64_t> unique_overflow_ids(10);
-  for (int i = 0; i < 9; ++i) unique_overflow_ids[i] = i * 4;
-  unique_overflow_ids[9] = 2;
+  std::vector<int64_t> unique_overflow_ids(26);
+  std::vector<int> expected_emb_ids(25);
+  for (int i = 0; i < 25; ++i) {
+    unique_overflow_ids[i] = i * 4;
+    expected_emb_ids[i] = i;
+  }
+  unique_overflow_ids[25] = 2;
   std::vector<std::unique_ptr<AbstractInputBatch>> batches;
   batches.push_back(
       CreateInputBatchFromSamples({unique_overflow_ids, {}, {}, {}}));
@@ -3107,23 +3123,23 @@ TEST(MegacoreCsrTest,
   EXPECT_EQ(output.stats.dropped_id_count.at("megacore_table"), 1);
   const MatrixXi& row_pointers = output.lhs_row_pointers.at("megacore_table");
   EXPECT_THAT(absl::MakeConstSpan(row_pointers.data(), row_pointers.size()),
-              ElementsAreArray({9, 16, 16, 16, 16, 16, 16, 16}));
+              ElementsAreArray({25, 32, 32, 32, 32, 32, 32, 32}));
   EXPECT_THAT(absl::MakeConstSpan(
-                  output.lhs_embedding_ids.at("megacore_table").data(), 9),
-              ElementsAre(0, 1, 2, 3, 4, 5, 6, 7, 8));
+                  output.lhs_embedding_ids.at("megacore_table").data(), 25),
+              ElementsAreArray(expected_emb_ids));
 }
 
 TEST(MegacoreCsrTest,
      DeviceMinibatchingDiesOnAggregateAlignedUniqueIdOverflow) {
-  // 9 on device 0 + 1 on device 1 have unaligned sum 10 <= 16, but aligned sum
-  // 16 + 8 = 24 > 16.
+  // 25 on device 0 + 1 on device 1 have unaligned sum 26 <= 32, but aligned sum
+  // 32 + 8 = 40 > 32.
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const absl::flat_hash_map<std::string, std::vector<FeatureMetadataInStack>>
       stacked_tables(
           {{"megacore_table",
             {FeatureMetadataInStack(
                 /*name=*/"feature_0", /*feature_index=*/0,
-                /*max_ids_per_partition=*/2, /*max_unique_ids_per_partition=*/1,
+                /*max_ids_per_partition=*/8, /*max_unique_ids_per_partition=*/4,
                 /*row_offset=*/0, /*col_offset=*/0, /*col_shift=*/0,
                 /*batch_size=*/4,
                 /*suggested_coo_buffer_size_per_device=*/128, RowCombiner::kSum,
@@ -3137,9 +3153,9 @@ TEST(MegacoreCsrTest,
       .allow_id_dropping = false,
       .minibatching_mode = MinibatchingMode::kDevice,
   };
-  std::vector<int64_t> unique_overflow_ids(10);
-  for (int i = 0; i < 9; ++i) unique_overflow_ids[i] = i * 4;
-  unique_overflow_ids[9] = 2;
+  std::vector<int64_t> unique_overflow_ids(26);
+  for (int i = 0; i < 25; ++i) unique_overflow_ids[i] = i * 4;
+  unique_overflow_ids[25] = 2;
   std::vector<std::unique_ptr<AbstractInputBatch>> batches;
   batches.push_back(
       CreateInputBatchFromSamples({unique_overflow_ids, {}, {}, {}}));
@@ -3148,8 +3164,8 @@ TEST(MegacoreCsrTest,
       PreprocessSparseDenseMatmulInput(absl::MakeSpan(batches), stacked_tables,
                                        options)
           .IgnoreError(),
-      "Observed aligned unique ids per device: 24 for table: megacore_table is "
-      "greater than the set aligned unique ids per device: 16");
+      "Observed aligned unique ids per device: 40 for table: megacore_table is "
+      "greater than the set aligned unique ids per device: 32");
 }
 
 struct Int64CooCombinerCase {

@@ -126,50 +126,51 @@ def _validate_device_limits(
     )
     per_device_counts.append((device_id, device_ids, device_unique_ids))
 
+  sc_partitions_per_device = num_sc_per_device * num_sc_per_device
+  max_ids_per_dest_device = max_ids_per_partition * sc_partitions_per_device
+  max_unique_ids_per_dest_device = (
+      max_unique_ids_per_partition * sc_partitions_per_device
+  )
   if minibatching_mode == MinibatchingMode.DEVICE:
-    num_scs = global_device_count * num_sc_per_device
-    max_device_ids = (
-        input_preprocessing._round_up(
-            max_ids_per_partition, hbm_word_size_in_4b
-        )
-        * num_scs
-        * num_sc_per_device
+    max_aligned_ids = global_device_count * input_preprocessing._round_up(
+        max_ids_per_dest_device, hbm_word_size_in_4b
     )
-    max_device_unique_ids = global_device_count * input_preprocessing._round_up(
-        max_unique_ids_per_partition * num_sc_per_device, hbm_word_size_in_4b
+    max_aligned_unique_ids = (
+        global_device_count
+        * input_preprocessing._round_up(
+            max_unique_ids_per_dest_device, hbm_word_size_in_4b
+        )
     )
     aligned_ids = sum(
         input_preprocessing._round_up(ids, hbm_word_size_in_4b)
         for _, ids, _ in per_device_counts
     )
-    if aligned_ids > max_device_ids:
+    if aligned_ids > max_aligned_ids:
       raise ValueError(
           "Device has too many aligned ids across partitions."
-          f" {aligned_ids} > {max_device_ids}."
+          f" {aligned_ids} > {max_aligned_ids}."
       )
     aligned_unique_ids = sum(
         input_preprocessing._round_up(unique_ids, hbm_word_size_in_4b)
         for _, _, unique_ids in per_device_counts
     )
-    if aligned_unique_ids > max_device_unique_ids:
+    if aligned_unique_ids > max_aligned_unique_ids:
       raise ValueError(
           "Device has too many aligned unique ids across partitions."
-          f" {aligned_unique_ids} > {max_device_unique_ids}."
+          f" {aligned_unique_ids} > {max_aligned_unique_ids}."
       )
     return
 
-  max_device_ids = max_ids_per_partition * num_sc_per_device
-  max_device_unique_ids = max_unique_ids_per_partition * num_sc_per_device
   for device_id, device_ids, device_unique_ids in per_device_counts:
-    if device_ids > max_device_ids:
+    if device_ids > max_ids_per_dest_device:
       raise ValueError(
           f"Device {device_id} has too many ids. {device_ids} >"
-          f" {max_device_ids}."
+          f" {max_ids_per_dest_device}."
       )
-    if device_unique_ids > max_device_unique_ids:
+    if device_unique_ids > max_unique_ids_per_dest_device:
       raise ValueError(
           f"Device {device_id} has too many unique ids. {device_unique_ids} >"
-          f" {max_device_unique_ids}."
+          f" {max_unique_ids_per_dest_device}."
       )
 
 

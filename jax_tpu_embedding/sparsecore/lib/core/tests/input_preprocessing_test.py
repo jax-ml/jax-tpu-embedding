@@ -1135,18 +1135,19 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
 
   def test_device_minibatching_allows_skewed_ids_within_aggregate_limits(self):
     # 2 devices * 2 SCs/device = 4 global SCs, hbm_word_size_in_4b=8 =>
-    # DEVICE limits: max_device_ids = 64, max_device_unique_ids = 16.
+    # DEVICE limits: max_aligned_ids = 2 * round_up(4 * 2^2, 8) = 32,
+    # max_aligned_unique_ids = 2 * round_up(4 * 2^2, 8) = 32.
     mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
-    features = [[i * 4 for i in range(16)]]
-    weights = [[1.0] * 16]
+    features = [[i * 4 for i in range(32)]]
+    weights = [[1.0] * 32]
 
     row_pointers, embedding_ids, _, _ = (
         input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
             features,
             weights,
             mesh,
-            max_ids_per_partition=2,
-            max_unique_ids_per_partition=1,
+            max_ids_per_partition=4,
+            max_unique_ids_per_partition=4,
             rows_per_sc=100,
             num_sc_per_device=2,
             hbm_word_size_in_4b=8,
@@ -1155,12 +1156,14 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
         )
     )
 
-    np.testing.assert_array_equal(row_pointers[:2], np.array([16, 16]))
-    np.testing.assert_array_equal(embedding_ids[:16], np.arange(16))
+    np.testing.assert_array_equal(row_pointers[:2], np.array([32, 32]))
+    np.testing.assert_array_equal(embedding_ids[:32], np.arange(32))
 
   def test_device_minibatching_allows_exact_aggregate_aligned_id_limit(self):
+    # max_ids_per_partition=3 =>
+    # max_aligned_ids = 2 * round_up(3 * 2^2, 8) = 32.
     mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
-    features = [[0] for _ in range(40)] + [[2] for _ in range(24)]
+    features = [[0] for _ in range(16)] + [[2] for _ in range(16)]
     weights = [[1.0] for _ in features]
 
     row_pointers, _, _, _ = (
@@ -1168,7 +1171,7 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
             features,
             weights,
             mesh,
-            max_ids_per_partition=2,
+            max_ids_per_partition=3,
             max_unique_ids_per_partition=1,
             rows_per_sc=100,
             num_sc_per_device=2,
@@ -1178,23 +1181,23 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
         )
     )
 
-    np.testing.assert_array_equal(row_pointers[:2], np.array([40, 64]))
+    np.testing.assert_array_equal(row_pointers[:2], np.array([16, 32]))
 
   def test_device_minibatching_raises_on_aggregate_aligned_id_overflow(self):
-    # 41 on device 0 + 23 on device 1: unaligned 64 <= 64, aligned 48 + 24 = 72.
+    # 17 on device 0 + 15 on device 1: unaligned 32 <= 32, aligned 24 + 16 = 40.
     mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
-    features = [[0] for _ in range(41)] + [[2] for _ in range(23)]
+    features = [[0] for _ in range(17)] + [[2] for _ in range(15)]
     weights = [[1.0] for _ in features]
 
     with self.assertRaisesRegex(
         ValueError,
-        r"Device has too many aligned ids across partitions\. 72 > 64\.",
+        r"Device has too many aligned ids across partitions\. 40 > 32\.",
     ):
       input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
           features,
           weights,
           mesh,
-          max_ids_per_partition=2,
+          max_ids_per_partition=3,
           max_unique_ids_per_partition=1,
           rows_per_sc=100,
           num_sc_per_device=2,
@@ -1206,21 +1209,22 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
   def test_device_minibatching_raises_on_aggregate_aligned_unique_id_overflow(
       self,
   ):
-    # 9 on device 0 + 1 on device 1: unaligned 10 <= 16, aligned 16 + 8 = 24.
+    # max_unique_ids_per_partition=4 => max_aligned_unique_ids = 32.
+    # 25 on device 0 + 1 on device 1: unaligned 26 <= 32, aligned 32 + 8 = 40.
     mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
-    features = [[i * 4 for i in range(9)] + [2]]
-    weights = [[1.0] * 10]
+    features = [[i * 4 for i in range(25)] + [2]]
+    weights = [[1.0] * 26]
 
     with self.assertRaisesRegex(
         ValueError,
-        r"Device has too many aligned unique ids across partitions\. 24 > 16\.",
+        r"Device has too many aligned unique ids across partitions\. 40 > 32\.",
     ):
       input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
           features,
           weights,
           mesh,
-          max_ids_per_partition=2,
-          max_unique_ids_per_partition=1,
+          max_ids_per_partition=8,
+          max_unique_ids_per_partition=4,
           rows_per_sc=100,
           num_sc_per_device=2,
           hbm_word_size_in_4b=8,
@@ -1229,13 +1233,14 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
       )
 
   def test_disabled_minibatching_raises_on_per_device_id_overflow(self):
-    # DISABLED limits: max_device_ids = 4, max_device_unique_ids = 2.
+    # DISABLED limits: max_device_ids = 2 * 2^2 = 8,
+    # max_device_unique_ids = 1 * 2^2 = 4.
     mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
-    features = [[0] for _ in range(5)]
+    features = [[0] for _ in range(9)]
     weights = [[1.0] for _ in features]
 
     with self.assertRaisesRegex(
-        ValueError, r"Device 0 has too many ids\. 5 > 4\."
+        ValueError, r"Device 0 has too many ids\. 9 > 8\."
     ):
       input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
           features,
@@ -1252,11 +1257,11 @@ class InputPreprocessingMegacoreTest(absltest.TestCase):
 
   def test_disabled_minibatching_raises_on_per_device_unique_id_overflow(self):
     mesh = jax.sharding.Mesh(self.global_devices[:2], "x")
-    features = [[0, 4, 8]]
-    weights = [[1.0, 1.0, 1.0]]
+    features = [[0, 4, 8, 12, 16]]
+    weights = [[1.0, 1.0, 1.0, 1.0, 1.0]]
 
     with self.assertRaisesRegex(
-        ValueError, r"Device 0 has too many unique ids\. 3 > 2\."
+        ValueError, r"Device 0 has too many unique ids\. 5 > 4\."
     ):
       input_preprocessing_megacore.preprocess_sparse_dense_matmul_input(
           features,

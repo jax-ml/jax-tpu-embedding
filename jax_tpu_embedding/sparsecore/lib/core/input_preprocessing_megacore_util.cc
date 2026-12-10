@@ -44,6 +44,11 @@ namespace {
 // filling Megacore CSR buffers.
 constexpr int kInlinedScPerDevice = 16;
 
+int32_t ClampToInt32(int64_t value) {
+  return static_cast<int32_t>(
+      std::min<int64_t>(value, std::numeric_limits<int32_t>::max()));
+}
+
 // Pads the Megacore COO buffer with (INT_MAX, INT_MAX, 0.0f) up to the next HBM
 // word boundary, without exceeding `coo_end`. `INT_MAX` padding IDs sort after
 // all valid IDs, so consumers that sort the whole buffer keep padding last.
@@ -375,11 +380,25 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
 
   const bool is_device_minibatching =
       options.GetMinibatchingMode() == MinibatchingMode::kDevice;
-  const int32_t max_ids_per_device = options.allow_id_dropping
-                                         ? megacore_csr.max_ids_per_device
-                                         : std::numeric_limits<int32_t>::max();
-  const int32_t max_unique_ids_per_device =
-      options.allow_id_dropping ? megacore_csr.max_unique_ids_per_device
+  const int32_t effective_max_ids =
+      is_device_minibatching
+          ? ClampToInt32(
+                xla::RoundUpTo<int64_t>(megacore_csr.max_ids_per_device,
+                                        options.hbm_word_size_in_4b) *
+                options.global_device_count)
+          : megacore_csr.max_ids_per_device;
+  const int32_t effective_max_unique_ids =
+      is_device_minibatching
+          ? ClampToInt32(
+                xla::RoundUpTo<int64_t>(megacore_csr.max_unique_ids_per_device,
+                                        options.hbm_word_size_in_4b) *
+                options.global_device_count)
+          : megacore_csr.max_unique_ids_per_device;
+  const int32_t drop_max_ids = options.allow_id_dropping
+                                   ? effective_max_ids
+                                   : std::numeric_limits<int32_t>::max();
+  const int32_t drop_max_unique_ids =
+      options.allow_id_dropping ? effective_max_unique_ids
                                 : std::numeric_limits<int32_t>::max();
   int observed_max_ids_per_device = 0;
   int observed_max_unique_ids_per_device = 0;
@@ -390,7 +409,7 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
       int64_t{total_coo_size} +
               int64_t{std::min(total_coo_size, options.global_device_count)} *
                   (options.hbm_word_size_in_4b - 1) <=
-          megacore_csr.max_unique_ids_per_device;
+          effective_max_unique_ids;
   int coo_index = 0;
   int processed = 0;
   int g = 0;
@@ -411,22 +430,23 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
       device_ids += partition_count;
     }
 
-    // In device minibatching mode, `megacore_csr` limits bound the local
-    // device's HBM-word-aligned IDs and unique IDs across destination devices;
-    // in disabled mode, they bound each destination device independently.
-    int64_t id_budget = std::max<int64_t>(0, max_ids_per_device);
+    // In device minibatching mode, `effective_max_ids` and
+    // `effective_max_unique_ids` bound the local device's HBM-word-aligned IDs
+    // and unique IDs across destination devices; in disabled mode, they bound
+    // each destination device independently.
+    int64_t id_budget = std::max<int64_t>(0, drop_max_ids);
     if (is_device_minibatching && options.allow_id_dropping) {
       const int64_t remaining_ids =
-          std::max<int64_t>(0, int64_t{max_ids_per_device} - coo_index);
+          std::max<int64_t>(0, int64_t{drop_max_ids} - coo_index);
       id_budget =
           xla::RoundDownTo<int64_t>(remaining_ids, options.hbm_word_size_in_4b);
     }
     const int row_end_limit = static_cast<int>(
         std::min<int64_t>(coo_end, int64_t{coo_index} + id_budget));
-    int row_unique_limit = max_unique_ids_per_device;
+    int row_unique_limit = drop_max_unique_ids;
     if (is_device_minibatching && options.allow_id_dropping) {
       const int64_t remaining_unique = std::max<int64_t>(
-          0, int64_t{max_unique_ids_per_device} - aligned_total_unique_ids);
+          0, int64_t{drop_max_unique_ids} - aligned_total_unique_ids);
       row_unique_limit = static_cast<int>(xla::RoundDownTo<int64_t>(
           remaining_unique, options.hbm_word_size_in_4b));
     }
@@ -480,18 +500,14 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
   if (!options.allow_id_dropping) {
     if (is_device_minibatching) {
       internal::ValidateMaxIdsOrDie(
-          static_cast<int32_t>(std::min<int64_t>(
-              aligned_total_ids, std::numeric_limits<int32_t>::max())),
-          static_cast<int32_t>(std::min<int64_t>(
-              aligned_total_unique_ids, std::numeric_limits<int32_t>::max())),
-          megacore_csr.max_ids_per_device,
-          megacore_csr.max_unique_ids_per_device, stacked_table_name,
+          ClampToInt32(aligned_total_ids),
+          ClampToInt32(aligned_total_unique_ids), effective_max_ids,
+          effective_max_unique_ids, stacked_table_name,
           /*allow_id_dropping=*/false, /*per_device=*/true, /*aligned=*/true);
     } else {
       internal::ValidateMaxIdsOrDie(
           observed_max_ids_per_device, observed_max_unique_ids_per_device,
-          megacore_csr.max_ids_per_device,
-          megacore_csr.max_unique_ids_per_device, stacked_table_name,
+          effective_max_ids, effective_max_unique_ids, stacked_table_name,
           /*allow_id_dropping=*/false, /*per_device=*/true, /*aligned=*/false);
     }
   }
@@ -517,9 +533,8 @@ tsl::AsyncValueRef<int> FillMegacoreLocalDeviceBufferAsync(
     LOG_EVERY_N(WARNING, 100)
         << "Dropping IDs for table: " << stacked_table_name
         << ". Megacore COO buffer size: " << coo_end << ", " << limit_kind
-        << " ids per device: " << megacore_csr.max_ids_per_device << ", "
-        << limit_kind
-        << " unique ids per device: " << megacore_csr.max_unique_ids_per_device
+        << " ids per device: " << effective_max_ids << ", " << limit_kind
+        << " unique ids per device: " << effective_max_unique_ids
         << ", total number of input COOs: " << total_coo_size
         << ", while currently processed only: " << processed;
     dropped_id_count = total_coo_size - processed;
