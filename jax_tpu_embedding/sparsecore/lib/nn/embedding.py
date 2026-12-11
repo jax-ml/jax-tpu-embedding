@@ -25,7 +25,7 @@ import collections
 import dataclasses
 import functools
 import textwrap
-from typing import List, Mapping, NamedTuple, Sequence, TypeAlias, TypeVar
+from typing import Any, List, Mapping, NamedTuple, Sequence, TypeAlias, TypeVar
 import warnings
 
 from absl import logging
@@ -37,6 +37,7 @@ from jax.typing import DTypeLike
 from jax_tpu_embedding.sparsecore.lib.core import pybind_input_preprocessing
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_activation_unstack
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_csr
+from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_csr_with_stats
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_gradient_stack
 from jax_tpu_embedding.sparsecore.lib.nn import custom_optimizer_lowering
 from jax_tpu_embedding.sparsecore.lib.nn import embedding_proto_utils
@@ -1308,6 +1309,156 @@ def tpu_sparse_dense_matmul(
     )
 
   return activations
+
+
+def tpu_sparse_dense_matmul_with_stats(
+    preprocessed_inputs: PreprocessedInput,
+    embedding_variables: Mapping[str, EmbeddingVariables],
+    feature_specs: Nested[embedding_spec.FeatureSpec],
+    *,
+    global_device_count: int,
+    sharding_strategy: str = "MOD",
+    num_sc_per_device: int | None = None,
+    hbm_word_size_in_4b: int | None = None,
+    enable_minibatching: bool = False,
+    perform_unstacking: bool = True,
+    use_activation_unstack_primitive: bool = False,
+) -> tuple[Nested[jax.Array], SparseDenseMatmulInputStats]:
+  """Computes the sparse dense matmul and its stats on the device.
+
+  In addition to the activations, this function returns stats that the device
+  computes from the IDs it processes:
+
+  * The FDO statistics: the maximum number of IDs and of unique IDs per
+    partition.
+  * Whether the device dropped the batch of a stacked table. The TPU compiler
+    sizes the device buffers from `max_ids_per_partition` and
+    `max_unique_ids_per_partition`, rounded up to HBM words. The device drops
+    the whole batch of a stacked table when, on any SparseCore, the IDs it
+    processes, the unique IDs it sends to the partitions, or the unique IDs it
+    receives do not fit in these buffers. The activations of the table are then
+    zero, and the FDO statistics still hold the values of the dropped batch.
+
+  FDO statistic calculation and ID dropping must be enabled in the TPU
+  compiler, otherwise compilation fails. With minibatching, the TPU compiler
+  requires a single minibatch per step.
+
+  This function can be used with jax.jit and/or shard_map or as a complete
+  standalone computation.
+
+  Args:
+    preprocessed_inputs: The preprocessed inputs for sparse dense matmul.
+    embedding_variables: A tuple of embedding tables and slot variables. The
+      first one is always the embedding table, the following ones are slot
+      variables. The tree structure must be identical to the lhs_row_pointers.
+    feature_specs: The input features for the current process.
+    global_device_count: The number of global devices (chips). Typically
+      `mesh.size`.
+    sharding_strategy: The sharding strategy (e.g., MOD)
+    num_sc_per_device: The number of sparse cores per device. If `None`, it will
+      be set to the number of sparse cores on the current host machine.
+    hbm_word_size_in_4b: The HBM word size in 4-byte words. If `None`, it will
+      be set to the HBM word size of the current host machine.
+    enable_minibatching: Whether to enable minibatching. Defaults to `False`.
+    perform_unstacking: If True, returns per-feature activations by unstacking
+      the results. If False, returns raw stacked activations.
+    use_activation_unstack_primitive: If True, uses the new activation unstack
+      primitive. Defaults to False.
+
+  Returns:
+    A tuple of the activations, with the same structure as feature_specs, and
+    the stats computed on the device. The stats only set
+    `max_ids_per_partition`, `max_unique_ids_per_partition` and
+    `id_drop_counters`, keyed by stacked table name.
+
+    Each FDO statistic holds one HBM word per SparseCore of the device, and
+    every element in a SparseCore's word holds the same value: the maximum, over
+    the partitions the SparseCore sends IDs to, of the number of IDs (or of
+    unique IDs) sent to that partition. The values are not reduced: take the
+    maximum of a value to get the maximum over the SparseCores (and, outside of
+    shard_map, over the devices).
+
+    `id_drop_counters` holds one int32 value per device: 1 if the device
+    dropped the batch of the table, and 0 otherwise. It is not a number of IDs:
+    the device drops all the IDs of the batch of the table, which the caller
+    knows from its input.
+
+  Raises:
+    ValueError: The input arrays and tuples are not of the expected structure or
+      the sharding strategy is not supported.
+  """
+  (
+      lhs_row_pointers,
+      lhs_embedding_ids,
+      lhs_sample_ids,
+      lhs_gains,
+  ) = preprocessed_inputs.sparse_dense_matmul_input
+
+  num_sc_per_device = _get_num_sc_per_device(num_sc_per_device)
+  hbm_word_size_in_4b = _get_hbm_word_size_in_4b(hbm_word_size_in_4b)
+
+  assert lhs_row_pointers.keys() == embedding_variables.keys()
+
+  stacked_table_specs = get_stacked_table_specs(feature_specs)
+  assert lhs_row_pointers.keys() == stacked_table_specs.keys()
+
+  # Casting to int since primitives requires JSON serializable value.
+  sharding_strategy_val: int = int(
+      sharding_strategy_to_enum(sharding_strategy).value
+  )
+
+  num_minibatches = _resolve_scalar_minibatches(
+      preprocessed_inputs.num_minibatches
+  )
+
+  activations = {}
+  max_ids_per_partition = {}
+  max_unique_ids_per_partition = {}
+  # The values are arrays that the device computes.
+  id_drop_counters: dict[str, Any] = {}
+  for stacked_table_name, stacked_table in stacked_table_specs.items():
+    (
+        activations[stacked_table.stack_name],
+        max_ids_per_partition[stacked_table.stack_name],
+        max_unique_ids_per_partition[stacked_table.stack_name],
+        id_dropped,
+    ) = sparse_dense_matmul_csr_with_stats.tpu_sparse_dense_matmul_csr_with_stats_primitive.bind(
+        lhs_row_pointers[stacked_table_name],
+        lhs_embedding_ids[stacked_table_name],
+        lhs_sample_ids[stacked_table_name],
+        lhs_gains[stacked_table_name],
+        num_minibatches,
+        embedding_variables[stacked_table_name].table,
+        device_batch_size=stacked_table.total_sample_count
+        // global_device_count,
+        max_ids_per_partition=stacked_table.max_ids_per_partition,
+        max_unique_ids_per_partition=stacked_table.max_unique_ids_per_partition,
+        num_sc_per_device=num_sc_per_device,
+        hbm_word_size_in_4b=hbm_word_size_in_4b,
+        sharding_strategy=sharding_strategy_val,
+        quantization_config=stacked_table.quantization_config,
+        enable_minibatching=enable_minibatching,
+        table_name=stacked_table.stack_name,
+    )
+    # The device drops the batch on all its SparseCores at once.
+    id_drop_counters[stacked_table.stack_name] = (
+        jnp.any(id_dropped != 0).astype(jnp.int32).reshape((1,))
+    )
+
+  if perform_unstacking:
+    activations = unstack_embedding_activations(
+        activations,
+        feature_specs,
+        global_device_count,
+        num_sc_per_device,
+        use_activation_unstack_primitive=use_activation_unstack_primitive,
+    )
+
+  return activations, SparseDenseMatmulInputStats(
+      max_ids_per_partition=max_ids_per_partition,
+      max_unique_ids_per_partition=max_unique_ids_per_partition,
+      id_drop_counters=id_drop_counters,
+  )
 
 
 def _verify_input_batch_size(

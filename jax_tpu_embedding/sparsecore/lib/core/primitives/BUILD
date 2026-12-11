@@ -40,9 +40,9 @@ py_library(
 )
 
 py_library(
-    name = "sparse_dense_matmul_csr_with_fdo_statistics",
+    name = "sparse_dense_matmul_csr_with_stats",
     srcs = [
-        "sparse_dense_matmul_csr_with_fdo_statistics.py",
+        "sparse_dense_matmul_csr_with_stats.py",
     ],
     type_checking = True,
     visibility = CORE_USERS,

@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Primitive tpu_sparse_dense_matmul_csr_with_fdo_statistics.
+"""Primitive tpu_sparse_dense_matmul_csr_with_stats.
 
 NOTE: This primitive is temporary. The FDO statistics will be returned by the
 device input preprocessing once it is available, and this primitive will be
@@ -35,37 +35,44 @@ from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul
 from jax_tpu_embedding.sparsecore.lib.core.primitives import utils
 import numpy as np
 
-# Define the sparse dense matmul primitive that also returns FDO statistics.
+# Define the sparse dense matmul primitive that also returns FDO statistics and
+# whether the device dropped the batch.
 #
 # It takes the same operands as the sparse dense matmul primitive and returns
-# `[activations, max_ids, max_unique_ids]`. Each FDO statistic is an int32 array
-# that holds one HBM word per SparseCore of the device, i.e.
+# `[activations, max_ids, max_unique_ids, id_dropped]`. The last three results
+# are int32 arrays that hold one HBM word per SparseCore of the device, i.e.
 # `num_sc_per_device * hbm_word_size_in_4b` elements, and every element in a
-# SparseCore's word holds the same value: the maximum, over the partitions the
-# SparseCore sends IDs to, of the number of IDs (or of unique IDs) sent to that
-# partition. The TPU compiler infers the statistics outputs from the number of
-# results. FDO statistic calculation must be enabled in the TPU compiler,
+# SparseCore's word holds the same value:
+#
+# * For the FDO statistics `max_ids` and `max_unique_ids`: the maximum, over the
+#   partitions the SparseCore sends IDs to, of the number of IDs (or of unique
+#   IDs) sent to that partition.
+# * For `id_dropped`: 1 if the device dropped the batch because its IDs did not
+#   fit in a buffer, and 0 otherwise. The device drops the batch on all
+#   SparseCores at once: the activations are then zero and the FDO statistics
+#   still hold the values of the dropped batch.
+#
+# The TPU compiler infers these outputs from the number of results. FDO
+# statistic calculation and ID dropping must be enabled in the TPU compiler,
 # otherwise compilation fails. With minibatching, the TPU compiler requires a
 # single minibatch per step and checks it at runtime.
-tpu_sparse_dense_matmul_csr_with_fdo_statistics_primitive = jex.core.Primitive(
-    "sparse_dense_matmul_csr_with_fdo_statistics"
+tpu_sparse_dense_matmul_csr_with_stats_primitive = jex.core.Primitive(
+    "sparse_dense_matmul_csr_with_stats"
 )
-tpu_sparse_dense_matmul_csr_with_fdo_statistics_primitive.multiple_results = (
-    True
-)
+tpu_sparse_dense_matmul_csr_with_stats_primitive.multiple_results = True
 
 
 # Define the impl function for the primitive.
-tpu_sparse_dense_matmul_csr_with_fdo_statistics_primitive.def_impl(
+tpu_sparse_dense_matmul_csr_with_stats_primitive.def_impl(
     functools.partial(
         xla.apply_primitive,
-        tpu_sparse_dense_matmul_csr_with_fdo_statistics_primitive,
+        tpu_sparse_dense_matmul_csr_with_stats_primitive,
     )
 )
 
 
 # Define the abstract eval function for the primitive.
-def _tpu_sparse_dense_matmul_csr_with_fdo_statistics_abstract_eval(
+def _tpu_sparse_dense_matmul_csr_with_stats_abstract_eval(
     lhs_row_pointers: core.ShapedArray,
     lhs_local_embedding_ids: core.ShapedArray,
     lhs_local_sample_ids: core.ShapedArray,
@@ -86,7 +93,7 @@ def _tpu_sparse_dense_matmul_csr_with_fdo_statistics_abstract_eval(
     enable_minibatching: bool = False,
     table_name: str | None = None,
 ) -> list[core.ShapedArray]:
-  """Abstract eval for sdmm_csr with FDO statistics."""
+  """Abstract eval for sdmm_csr with FDO statistics and ID dropped."""
 
   del enable_minibatching, table_name
 
@@ -114,6 +121,7 @@ def _tpu_sparse_dense_matmul_csr_with_fdo_statistics_abstract_eval(
       max_unique_ids_per_partition=max_unique_ids_per_partition,
       computation_name="fwd-pass",  # Not used in the forward pass.
       sharding_strategy=sharding_strategy,
+      allowed_embedding_table_dtypes=(np.float32, jnp.bfloat16),
   )
 
   if quantization_config is not None:
@@ -125,26 +133,42 @@ def _tpu_sparse_dense_matmul_csr_with_fdo_statistics_abstract_eval(
       )
     quantization_config.validate_table(embedding_dim)
 
+  if embedding_table.dtype == jnp.bfloat16:
+    if len(embedding_table.shape) == 1:
+      raise ValueError(
+          "1D embedding tables are not supported for bfloat16 embeddings."
+      )
+    if embedding_dim % 16 != 0:
+      raise ValueError(
+          "bfloat16 embedding tables require feature width to be a multiple of"
+          f" 16, got {embedding_dim}."
+      )
+    if quantization_config is not None:
+      raise ValueError(
+          "Quantization is not supported for bfloat16 embedding tables."
+      )
+
   shape = (
       (device_batch_size, embedding_dim)
       if len(embedding_table.shape) > 1
       else (device_batch_size,)
   )
-  activations = core.ShapedArray(shape, dtype=jnp.float32)
+  activations = core.ShapedArray(shape, dtype=embedding_table.dtype)
   # Each FDO statistic holds one HBM word per SparseCore of the device.
   fdo_statistic = core.ShapedArray(
       (num_sc_per_device * hbm_word_size_in_4b,), dtype=jnp.int32
   )
-  return [activations, fdo_statistic, fdo_statistic]
+  # The ID dropped output has the same layout as an FDO statistic.
+  return [activations, fdo_statistic, fdo_statistic, fdo_statistic]
 
 
-tpu_sparse_dense_matmul_csr_with_fdo_statistics_primitive.def_abstract_eval(
-    _tpu_sparse_dense_matmul_csr_with_fdo_statistics_abstract_eval
+tpu_sparse_dense_matmul_csr_with_stats_primitive.def_abstract_eval(
+    _tpu_sparse_dense_matmul_csr_with_stats_abstract_eval
 )
 
 
 # Define the mlir lowering rule for the primitive.
-def _tpu_sparse_dense_matmul_csr_with_fdo_statistics_lowering(
+def _tpu_sparse_dense_matmul_csr_with_stats_lowering(
     ctx: mlir.LoweringRuleContext,
     lhs_row_pointers: ir.BlockArgument,
     lhs_local_embedding_ids: ir.BlockArgument,
@@ -165,11 +189,12 @@ def _tpu_sparse_dense_matmul_csr_with_fdo_statistics_lowering(
     enable_minibatching: bool = False,
     table_name: str | None = None,
 ) -> Sequence[ir.Value]:
-  """Lowering for tpu_sparse_dense_matmul_csr_with_fdo_statistics."""
-  # The FDO statistics outputs are already in `ctx.avals_out`.
+  """Lowering for tpu_sparse_dense_matmul_csr_with_stats."""
+  # The FDO statistics and ID dropped outputs are already in `ctx.avals_out`.
   del num_sc_per_device, hbm_word_size_in_4b
 
-  constant_op = hlo.constant(ir.DenseElementsAttr.get(np.float32(0.0)))
+  activations_aval = ctx.avals_out[0]
+  constant_op = mlir.ir_constant(np.zeros((), dtype=activations_aval.dtype))
   embedding_table_type = ir.RankedTensorType(embedding_table.type)
   if embedding_table_type.rank > 1:
     activation_init = hlo.broadcast(
@@ -228,7 +253,8 @@ def _tpu_sparse_dense_matmul_csr_with_fdo_statistics_lowering(
   else:  # Buffer contains per SC buffer
     call_target = "SparseDenseMatmulOp"
 
-  # The TPU compiler infers the FDO statistics outputs from the three results.
+  # The TPU compiler infers the FDO statistics and ID dropped outputs from the
+  # number of results.
   results = jax.ffi.ffi_lowering(
       call_target,
       result_types=[
@@ -243,6 +269,6 @@ def _tpu_sparse_dense_matmul_csr_with_fdo_statistics_lowering(
 
 
 mlir.register_lowering(
-    tpu_sparse_dense_matmul_csr_with_fdo_statistics_primitive,
-    _tpu_sparse_dense_matmul_csr_with_fdo_statistics_lowering,
+    tpu_sparse_dense_matmul_csr_with_stats_primitive,
+    _tpu_sparse_dense_matmul_csr_with_stats_lowering,
 )
