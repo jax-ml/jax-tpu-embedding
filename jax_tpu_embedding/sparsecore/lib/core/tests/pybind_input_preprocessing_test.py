@@ -11,9 +11,11 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from concurrent import futures
 import dataclasses
 import functools
 import math
+import threading
 import typing
 from typing import override
 
@@ -2330,6 +2332,478 @@ class PybindInt64LargeVocabTest(parameterized.TestCase):
           hbm_word_size_in_4b=8,
           sharding_strategy=ShardingStrategy.MOD,
       )
+
+
+class PybindFreeThreadingTest(parameterized.TestCase):
+
+  @parameterized.named_parameters(
+      ("int32_no_weights", np.int32, False),
+      ("int32_with_weights", np.int32, True),
+      ("int64_no_weights", np.int64, False),
+      ("int64_with_weights", np.int64, True),
+      ("int16_cast_with_weights", np.int16, True),
+  )
+  def test_concurrent_dense_preprocessing(
+      self, dtype: np.dtype, with_weights: bool
+  ):
+    feature_spec = _make_single_feature_spec(vocab_size=64, batch_size=8)
+    features = np.array(
+        [
+            [0, 5],
+            [18, 20],
+            [3, 31],
+            [7, 11],
+            [2, 14],
+            [9, 27],
+            [1, 15],
+            [6, 22],
+        ],
+        dtype=dtype,
+    )
+    weights = [np.full((8, 2), 1.5, dtype=np.float32)] if with_weights else None
+
+    def _run_once(batch_number: int):
+      return pybind_input_preprocessing.preprocess_sparse_dense_matmul_input(
+          [features],
+          weights,
+          [feature_spec],
+          local_device_count=1,
+          global_device_count=1,
+          num_sc_per_device=4,
+          sc_simd_width=8,
+          hbm_word_size_in_4b=8,
+          sharding_strategy=ShardingStrategy.MOD,
+          has_leading_dimension=False,
+          allow_id_dropping=False,
+          batch_number=batch_number,
+      )
+
+    ref_rp, ref_eid, ref_sid, ref_gains, *_ = _run_once(0)
+
+    num_threads = 4
+    iters_per_thread = 4
+    barrier = threading.Barrier(num_threads)
+
+    def _worker(thread_id: int):
+      barrier.wait()
+      outputs = []
+      for step in range(iters_per_thread):
+        outputs.append(_run_once(thread_id * iters_per_thread + step + 1))
+      return outputs
+
+    with futures.ThreadPoolExecutor(max_workers=num_threads) as pool:
+      all_results = list(pool.map(_worker, range(num_threads)))
+
+    for thread_outputs in all_results:
+      for rp, eid, sid, gains, *_ in thread_outputs:
+        np.testing.assert_array_equal(rp["large_table"], ref_rp["large_table"])
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            eid["large_table"],
+            ref_eid["large_table"],
+        )
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            sid["large_table"],
+            ref_sid["large_table"],
+        )
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            gains["large_table"],
+            ref_gains["large_table"],
+        )
+
+  @parameterized.named_parameters(
+      ("int32_no_weights", np.int32, False),
+      ("int32_with_weights", np.int32, True),
+      ("int64_no_weights", np.int64, False),
+      ("int64_with_weights", np.int64, True),
+  )
+  def test_concurrent_ragged_preprocessing(
+      self, dtype: np.dtype, with_weights: bool
+  ):
+    feature_spec = _make_single_feature_spec(vocab_size=64, batch_size=4)
+    features = np.array(
+        [
+            np.array([1, 5, 9], dtype=dtype),
+            np.array([], dtype=dtype),
+            np.array([12, 24], dtype=dtype),
+            np.array([31], dtype=dtype),
+        ],
+        dtype=object,
+    )
+    if with_weights:
+      weights = [
+          np.array(
+              [
+                  np.array([1.0, 2.0, 0.5], dtype=np.float32),
+                  np.array([], dtype=np.float32),
+                  np.array([1.5, 1.5], dtype=np.float32),
+                  np.array([3.0], dtype=np.float32),
+              ],
+              dtype=object,
+          )
+      ]
+    else:
+      weights = None
+
+    def _run_once(batch_number: int):
+      return pybind_input_preprocessing.preprocess_sparse_dense_matmul_input(
+          [features],
+          weights,
+          [feature_spec],
+          local_device_count=1,
+          global_device_count=1,
+          num_sc_per_device=4,
+          sc_simd_width=8,
+          hbm_word_size_in_4b=8,
+          sharding_strategy=ShardingStrategy.MOD,
+          has_leading_dimension=False,
+          allow_id_dropping=False,
+          batch_number=batch_number,
+      )
+
+    ref_rp, ref_eid, ref_sid, ref_gains, *_ = _run_once(0)
+
+    num_threads = 4
+    iters_per_thread = 4
+    barrier = threading.Barrier(num_threads)
+
+    def _worker(thread_id: int):
+      barrier.wait()
+      outputs = []
+      for step in range(iters_per_thread):
+        outputs.append(_run_once(thread_id * iters_per_thread + step + 1))
+      return outputs
+
+    with futures.ThreadPoolExecutor(max_workers=num_threads) as pool:
+      all_results = list(pool.map(_worker, range(num_threads)))
+
+    for thread_outputs in all_results:
+      for rp, eid, sid, gains, *_ in thread_outputs:
+        np.testing.assert_array_equal(rp["large_table"], ref_rp["large_table"])
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            eid["large_table"],
+            ref_eid["large_table"],
+        )
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            sid["large_table"],
+            ref_sid["large_table"],
+        )
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            gains["large_table"],
+            ref_gains["large_table"],
+        )
+
+  @parameterized.named_parameters(
+      ("int32", np.int32),
+      ("int64", np.int64),
+  )
+  def test_concurrent_sparse_coo_preprocessing(self, dtype: np.dtype):
+    feature_spec = _make_single_feature_spec(vocab_size=64, batch_size=4)
+    indices = np.array(
+        [[0, 0], [0, 1], [1, 0], [2, 0], [2, 1], [3, 0]], dtype=np.int64
+    )
+    values = np.array([5, 18, 20, 0, 31, 3], dtype=dtype)
+    dense_shape = np.array([4, 64], dtype=np.int64)
+
+    def _run_once(batch_number: int):
+      return pybind_input_preprocessing.preprocess_sparse_dense_matmul_sparse_coo_input(
+          [indices],
+          [values],
+          [dense_shape],
+          [feature_spec],
+          local_device_count=1,
+          global_device_count=1,
+          num_sc_per_device=4,
+          sc_simd_width=8,
+          hbm_word_size_in_4b=8,
+          sharding_strategy=ShardingStrategy.MOD,
+          has_leading_dimension=False,
+          allow_id_dropping=False,
+          batch_number=batch_number,
+      )
+
+    ref_rp, ref_eid, ref_sid, ref_gains, *_ = _run_once(0)
+
+    num_threads = 4
+    iters_per_thread = 4
+    barrier = threading.Barrier(num_threads)
+
+    def _worker(thread_id: int):
+      barrier.wait()
+      outputs = []
+      for step in range(iters_per_thread):
+        outputs.append(_run_once(thread_id * iters_per_thread + step + 1))
+      return outputs
+
+    with futures.ThreadPoolExecutor(max_workers=num_threads) as pool:
+      all_results = list(pool.map(_worker, range(num_threads)))
+
+    for thread_outputs in all_results:
+      for rp, eid, sid, gains, *_ in thread_outputs:
+        np.testing.assert_array_equal(rp["large_table"], ref_rp["large_table"])
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            eid["large_table"],
+            ref_eid["large_table"],
+        )
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            sid["large_table"],
+            ref_sid["large_table"],
+        )
+        test_utils.assert_equal_coo_buffer(
+            1,
+            4,
+            ref_rp["large_table"],
+            gains["large_table"],
+            ref_gains["large_table"],
+        )
+
+  def test_concurrent_buffer_size_helpers(self):
+    feature_spec = _make_single_feature_spec(vocab_size=64, batch_size=4)
+    num_threads = 4
+    barrier = threading.Barrier(num_threads)
+
+    def _worker(_: int) -> tuple[int, int, int]:
+      barrier.wait()
+      rp_size = pybind_input_preprocessing.compute_row_pointers_size_per_device(
+          global_device_count=1,
+          num_sc_per_device=4,
+          sc_simd_width=8,
+          hbm_word_size_in_4b=8,
+          minibatching_mode=(
+              pybind_input_preprocessing.MinibatchingMode.DISABLED
+          ),
+      )
+      max_coo = (
+          pybind_input_preprocessing.compute_theoretical_max_coo_buffer_size(
+              max_ids_per_partition=12,
+              global_device_count=1,
+              num_sc_per_device=4,
+              hbm_word_size_in_4b=8,
+              minibatching_mode=(
+                  pybind_input_preprocessing.MinibatchingMode.DISABLED
+              ),
+          )
+      )
+      coo_sizes = pybind_input_preprocessing.compute_coo_buffer_size_per_device(
+          [feature_spec],
+          global_device_count=1,
+          num_sc_per_device=4,
+          hbm_word_size_in_4b=8,
+          minibatching_mode=(
+              pybind_input_preprocessing.MinibatchingMode.DISABLED
+          ),
+      )
+      return rp_size, max_coo, coo_sizes["large_table"]
+
+    with futures.ThreadPoolExecutor(max_workers=num_threads) as pool:
+      results = list(pool.map(_worker, range(num_threads)))
+
+    for rp_size, max_coo, coo_size in results:
+      self.assertEqual(rp_size, 32)
+      self.assertEqual(max_coo, 256)
+      self.assertEqual(coo_size, 128)
+
+  @parameterized.named_parameters(
+      ("host_minibatching", pybind_input_preprocessing.MinibatchingMode.HOST),
+      (
+          "device_minibatching",
+          pybind_input_preprocessing.MinibatchingMode.DEVICE,
+      ),
+  )
+  def test_concurrent_minibatching_node_and_modes(
+      self,
+      minibatching_mode: pybind_input_preprocessing.MinibatchingMode,
+  ) -> None:
+    # Use a low max_ids_per_partition so HOST mode exercises both sort passes,
+    # minibatching split synchronization through AllReduceInterface, and bucket
+    # merging, while DEVICE mode exercises per-SC aligned limits.
+    feature_spec = _make_single_feature_spec(
+        vocab_size=64, batch_size=8, max_ids_per_partition=2
+    )
+    features = np.array(
+        [
+            [0, 4, 8, 12],
+            [1, 5, 9, 13],
+            [2, 6, 10, 14],
+            [3, 7, 11, 15],
+            [16, 20, 24, 28],
+            [17, 21, 25, 29],
+            [18, 22, 26, 30],
+            [19, 23, 27, 31],
+        ],
+        dtype=np.int32,
+    )
+    node = pybind_input_preprocessing.MinibatchingNode(
+        0, 1, [], portpicker.pick_unused_port()
+    )
+
+    def _run_once(
+        batch_number: int,
+        all_reduce_interface: (
+            pybind_input_preprocessing.AllReduceInterface | None
+        ),
+    ) -> "pybind_input_preprocessing.PreprocessOutput":
+      return pybind_input_preprocessing.preprocess_sparse_dense_matmul_input(
+          [features],
+          None,
+          [feature_spec],
+          local_device_count=1,
+          global_device_count=1,
+          num_sc_per_device=4,
+          sc_simd_width=8,
+          hbm_word_size_in_4b=8,
+          sharding_strategy=ShardingStrategy.MOD,
+          has_leading_dimension=False,
+          allow_id_dropping=True,
+          batch_number=batch_number,
+          minibatching_mode=minibatching_mode,
+          all_reduce_interface=all_reduce_interface,
+      )
+
+    use_all_reduce = (
+        minibatching_mode == pybind_input_preprocessing.MinibatchingMode.HOST
+    )
+    ref_rp, ref_eid, ref_sid, ref_gains, ref_num_mb, ref_stats = _run_once(
+        0, node.get_all_reduce_interface() if use_all_reduce else None
+    )
+    if use_all_reduce:
+      self.assertGreater(ref_num_mb, 1)
+
+    num_threads = 4
+    iters_per_thread = 4
+    barrier = threading.Barrier(num_threads)
+
+    def _worker(
+        thread_id: int,
+    ) -> list["pybind_input_preprocessing.PreprocessOutput"]:
+      barrier.wait()
+      outputs = []
+      for step in range(iters_per_thread):
+        iface = node.get_all_reduce_interface() if use_all_reduce else None
+        outputs.append(
+            _run_once(thread_id * iters_per_thread + step + 1, iface)
+        )
+      return outputs
+
+    with futures.ThreadPoolExecutor(max_workers=num_threads) as pool:
+      all_results = list(pool.map(_worker, range(num_threads)))
+
+    row_pointers_size_per_bucket = 8
+    active_rp_len = row_pointers_size_per_bucket * ref_num_mb * 4
+    ref_active_rp = ref_rp["large_table"][:active_rp_len]
+    active_coo_len = int(ref_active_rp[-1])
+
+    for thread_outputs in all_results:
+      for rp, eid, sid, gains, num_mb, stats in thread_outputs:
+        self.assertEqual(num_mb, ref_num_mb)
+        np.testing.assert_array_equal(
+            rp["large_table"][:active_rp_len], ref_active_rp
+        )
+        np.testing.assert_array_equal(
+            eid["large_table"][:active_coo_len],
+            ref_eid["large_table"][:active_coo_len],
+        )
+        np.testing.assert_array_equal(
+            sid["large_table"][:active_coo_len],
+            ref_sid["large_table"][:active_coo_len],
+        )
+        np.testing.assert_array_equal(
+            gains["large_table"][:active_coo_len],
+            ref_gains["large_table"][:active_coo_len],
+        )
+        np.testing.assert_array_equal(
+            stats.max_ids_per_partition["large_table"],
+            ref_stats.max_ids_per_partition["large_table"],
+        )
+        np.testing.assert_array_equal(
+            stats.max_unique_ids_per_partition["large_table"],
+            ref_stats.max_unique_ids_per_partition["large_table"],
+        )
+        np.testing.assert_array_equal(
+            stats.required_buffer_sizes["large_table"],
+            ref_stats.required_buffer_sizes["large_table"],
+        )
+        self.assertEqual(
+            stats.dropped_id_count["large_table"],
+            ref_stats.dropped_id_count["large_table"],
+        )
+
+  def test_concurrent_stats_access(self) -> None:
+    feature_spec = _make_single_feature_spec(vocab_size=64, batch_size=8)
+    features = np.arange(16, dtype=np.int32).reshape(8, 2)
+    *_, shared_stats = (
+        pybind_input_preprocessing.preprocess_sparse_dense_matmul_input(
+            [features],
+            None,
+            [feature_spec],
+            local_device_count=1,
+            global_device_count=1,
+            num_sc_per_device=4,
+            sc_simd_width=8,
+            hbm_word_size_in_4b=8,
+            sharding_strategy=ShardingStrategy.MOD,
+            has_leading_dimension=False,
+            allow_id_dropping=False,
+            batch_number=0,
+        )
+    )
+    expected_max_ids = shared_stats.max_ids_per_partition["large_table"].copy()
+    expected_max_unique = shared_stats.max_unique_ids_per_partition[
+        "large_table"
+    ].copy()
+    expected_buf_sizes = shared_stats.required_buffer_sizes[
+        "large_table"
+    ].copy()
+    expected_dropped = shared_stats.dropped_id_count["large_table"]
+
+    num_threads = 4
+    iters_per_thread = 8
+    barrier = threading.Barrier(num_threads)
+
+    def _worker(_: int) -> None:
+      barrier.wait()
+      for _ in range(iters_per_thread):
+        np.testing.assert_array_equal(
+            shared_stats.max_ids_per_partition["large_table"],
+            expected_max_ids,
+        )
+        np.testing.assert_array_equal(
+            shared_stats.max_unique_ids_per_partition["large_table"],
+            expected_max_unique,
+        )
+        np.testing.assert_array_equal(
+            shared_stats.required_buffer_sizes["large_table"],
+            expected_buf_sizes,
+        )
+        self.assertEqual(
+            shared_stats.dropped_id_count["large_table"], expected_dropped
+        )
+
+    with futures.ThreadPoolExecutor(max_workers=num_threads) as pool:
+      list(pool.map(_worker, range(num_threads)))
 
 
 if __name__ == "__main__":

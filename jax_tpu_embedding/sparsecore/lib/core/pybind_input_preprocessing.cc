@@ -174,8 +174,7 @@ py::tuple PyPreprocessSparseDenseMatmulInput(
   PreprocessSparseDenseMatmulOutput out;
   absl::Status status;
   {
-    // We release the lock by default and acquire it when we deal with python
-    // objects (features, specs and weights).
+    // Release the GIL while running C++ preprocessing on worker threads.
     py::gil_scoped_release release;
 
     auto out_or = PreprocessSparseDenseMatmulInput(
@@ -322,7 +321,7 @@ py::tuple PySparseCooPreprocessSparseDenseMatmulInput(
 }
 }  // namespace
 
-PYBIND11_MODULE(pybind_input_preprocessing, m) {
+PYBIND11_MODULE(pybind_input_preprocessing, m, py::mod_gil_not_used()) {
   py::enum_<ShardingStrategy>(m, "ShardingStrategy")
       .value("MOD", ShardingStrategy::kMod)
       .export_values();
