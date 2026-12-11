@@ -341,9 +341,18 @@ class ServingLookupStrategy(base.LookupStrategy):
       if context.gains is not None:
         acc_dtype = jnp.result_type(returned_vectors.dtype, jnp.float32)
         gains = context.gains.astype(acc_dtype)
+        # Integer (e.g. quantized) tables keep the floating-point product when
+        # the caller passes gains, so gains can dequantize the gathered rows.
+        # Masks synthesized from `pad_value`/`oob_policy` keep the table dtype.
+        _, _, caller_gains, _, _ = _unpack(inputs.indices)
+        out_dtype = returned_vectors.dtype
+        if caller_gains is not None and not jnp.issubdtype(
+            out_dtype, jnp.floating
+        ):
+          out_dtype = acc_dtype
         returned_vectors = (
             returned_vectors.astype(acc_dtype) * gains[:, None]
-        ).astype(returned_vectors.dtype)
+        ).astype(out_dtype)
       return returned_vectors
 
     if not self.batch_size and inputs.init_buf is None:
