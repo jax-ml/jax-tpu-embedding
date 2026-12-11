@@ -24,7 +24,7 @@ separate non-inlineable calls.
 This module holds the trace-time flag those helpers consult.
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 import contextlib
 import contextvars
 
@@ -39,7 +39,7 @@ def in_sc_region() -> bool:
 
 
 @contextlib.contextmanager
-def sc_region() -> Iterator[None]:
+def sc_region() -> Generator[None, None, None]:
   """Marks the enclosed tracing as happening inside a fused SparseCore region."""
   token = _in_sc_region.set(True)
   try:

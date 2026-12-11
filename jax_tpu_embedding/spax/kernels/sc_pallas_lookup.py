@@ -64,7 +64,7 @@ single SparseCore Pallas kernel:
      16-bit half via `row_parity = safe_gids & 1`.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 import contextlib
 import functools
 from typing import Any
@@ -98,7 +98,7 @@ def _output_dtype(table_dtype: Any, is_univalent: bool) -> Any:
 
 
 @contextlib.contextmanager
-def _maybe_tpu_mesh_context() -> Iterator[None]:
+def _maybe_tpu_mesh_context() -> Generator[None, None, None]:
   """Enters an abstract TPU mesh when lowering without an active TPU device."""
   abstract_device = jax.sharding.get_abstract_mesh().abstract_device
   has_tpu_device = (
