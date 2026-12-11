@@ -84,6 +84,7 @@ pybind_library(
     name = "numpy_input_batch",
     srcs = ["numpy_input_batch.cc"],
     hdrs = ["numpy_input_batch.h"],
+    tags = ["freethreading_compatible"],
     deps = [
         ":abstract_input_batch",
         ":input_preprocessing_util",
@@ -100,6 +101,7 @@ pybind_library(
     name = "sparse_coo_input_batch",
     srcs = ["sparse_coo_input_batch.cc"],
     hdrs = ["sparse_coo_input_batch.h"],
+    tags = ["freethreading_compatible"],
     deps = [
         ":abstract_input_batch",
         ":input_preprocessing_util",

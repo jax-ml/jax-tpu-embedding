@@ -13,6 +13,8 @@
 // limitations under the License.
 #include "jax_tpu_embedding/sparsecore/lib/core/numpy_input_batch.h"
 
+#include <Python.h>
+
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -24,7 +26,7 @@
 #include "jax_tpu_embedding/sparsecore/lib/core/input_preprocessing_util.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/process_coo_tensors_impl.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/unity_weights_stream_impl.h"
-#include "pybind11/gil.h"  // from @pybind11
+#include "pybind11/numpy.h"  // from @pybind11
 #include "pybind11/pytypes.h"  // from @pybind11
 #include "tsl/profiler/lib/traceme.h"
 
@@ -40,10 +42,10 @@ namespace {
 template <typename T>
 class NumpyDenseInputBatchStream {
  public:
-  explicit NumpyDenseInputBatchStream(const py::array_t<T>& matrix
+  explicit NumpyDenseInputBatchStream(const py::array& matrix
                                           ABSL_ATTRIBUTE_LIFETIME_BOUND,
                                       int row_start, int row_end)
-      : matrix_ref_(matrix.template unchecked<2>()),
+      : matrix_ref_(matrix.template unchecked<T, 2>()),
         curr_row_(row_start),
         row_end_(row_end),
         rows_(row_end - row_start),
@@ -116,45 +118,30 @@ class NumpyRaggedInputBatchStream {
   int row_end_;
 };
 
-// The following code is structured to minimize the GIL lock contention.
-// - If weights are not provided, there is no GIL contention since the GIL is
-//   only acquired once.
-// - If weights are provided, the GIL is only acquired once for casting
-//   weights to py::array (and only if feature is 2D).
-// Also the types of values_stream and weights_stream are different so we have
-// duplicated code.
 template <typename T, typename ColIdT>
 void ExtractDenseCooTensors(
-    const py::array& feature, const std::optional<const py::array>& weights,
+    const py::array& feature, const std::optional<py::array>& weights,
     const AbstractInputBatch::ExtractCooTensorsOptions& options,
     ExtractedCooTensorsPerSparseCoreT<ColIdT>& coo_tensors) {
-  // For casting feature to py::array. (1st acquire)
-  py::gil_scoped_acquire gil;
-  auto feature_array = feature.cast<py::array_t<T>>();
-  NumpyDenseInputBatchStream<T> values_stream(feature_array,
-                                              options.slice_start,
+  // Dense arrays are cast to their target dtypes in NumpySparseInputBatch's
+  // constructor, so extraction runs without acquiring the GIL.
+  NumpyDenseInputBatchStream<T> values_stream(feature, options.slice_start,
                                               options.slice_end);
 
   if (!weights.has_value()) {
-    py::gil_scoped_release release;
-
     UnityWeightsStream<NumpyDenseInputBatchStream<T>> weights_stream(
         values_stream);
     ProcessCooTensors(options, values_stream, weights_stream, coo_tensors);
   } else {
-    // Re-use the same GIL lock to cast weights to py::array.
-    auto weights_array = weights->cast<py::array_t<float>>();
-    py::gil_scoped_release release;
-
     NumpyDenseInputBatchStream<float> weights_stream(
-        weights_array, options.slice_start, options.slice_end);
+        *weights, options.slice_start, options.slice_end);
     ProcessCooTensors(options, values_stream, weights_stream, coo_tensors);
   }
 }
 
 template <typename T, typename ColIdT>
 void ExtractRaggedCooTensors(
-    const py::array& feature, const std::optional<const py::array>& weights,
+    const py::array& feature, const std::optional<py::array>& weights,
     const AbstractInputBatch::ExtractCooTensorsOptions& options,
     ExtractedCooTensorsPerSparseCoreT<ColIdT>& coo_tensors) {
   // No GIL here.
@@ -174,7 +161,7 @@ void ExtractRaggedCooTensors(
 
 template <typename T, typename ColIdT>
 void ExtractCooTensorsWithValueType(
-    const py::array& feature, const std::optional<const py::array>& weights,
+    const py::array& feature, const std::optional<py::array>& weights,
     const AbstractInputBatch::ExtractCooTensorsOptions& options,
     ExtractedCooTensorsPerSparseCoreT<ColIdT>& coo_tensors) {
   if (feature.ndim() == 2) {
@@ -186,13 +173,12 @@ void ExtractCooTensorsWithValueType(
 
 }  // namespace
 
-// Must be called without the GIL. Acquires it internally.
+// Must be called without the GIL.
 template <typename ColIdT>
 void NumpySparseInputBatch::ExtractCooTensorsImpl(
     const ExtractCooTensorsOptions& options,
     ExtractedCooTensorsPerSparseCoreT<ColIdT>& coo_tensors) {
-  DCHECK(!PyGILState_Check());  // Does not require external GIL (only for
-                                // casting).
+  DCHECK(!PyGILState_Check());  // Does not require external GIL.
   tsl::profiler::TraceMe t([] { return "ExtractCooTensors"; });
 
   if (is_int64_) {
