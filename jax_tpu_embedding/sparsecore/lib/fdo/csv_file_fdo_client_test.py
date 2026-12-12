@@ -13,7 +13,10 @@
 # limitations under the License.
 """Unit tests for CSV based FDO client."""
 
+from concurrent import futures
 import csv
+import os
+import threading
 from typing import override
 
 from absl.testing import absltest
@@ -181,6 +184,50 @@ class CsvFdoClientTest(absltest.TestCase):
     fdo_client = csv_file_fdo_client.CSVFileFDOClient(self.base_dir)
     with self.assertRaises(FileNotFoundError):
       _ = fdo_client.load()
+
+  def test_concurrent_disk_publish_and_load(self) -> None:
+    fdo_client = csv_file_fdo_client.CSVFileFDOClient(
+        self.base_dir, retain_history=False
+    )
+    seed_stats = embedding.SparseDenseMatmulInputStats(
+        max_ids_per_partition={"tab_seed": np.array([1])},
+        max_unique_ids_per_partition={"tab_seed": np.array([1])},
+        required_buffer_size_per_sc={"tab_seed": np.array([1])},
+    )
+    fdo_client.record(seed_stats)
+    fdo_client.publish()
+
+    barrier = threading.Barrier(4)
+
+    def worker(thread_index: int) -> None:
+      barrier.wait()
+      for i in range(15):
+        fdo_client.record(
+            embedding.SparseDenseMatmulInputStats(
+                max_ids_per_partition={
+                    f"tab_{thread_index}": np.array([i + 1])
+                },
+                max_unique_ids_per_partition={
+                    f"tab_{thread_index}": np.array([i + 1])
+                },
+                required_buffer_size_per_sc={
+                    f"tab_{thread_index}": np.array([i + 1])
+                },
+            )
+        )
+        if i % 2 == 0:
+          fdo_client.publish()
+        else:
+          loaded = fdo_client.load()
+          self.assertIn("tab_seed", loaded.max_ids_per_partition)
+
+    with futures.ThreadPoolExecutor(4) as executor:
+      list(executor.map(worker, range(4)))
+
+    leftover_tmp = [
+        name for name in os.listdir(self.base_dir) if name.startswith(".tmp_")
+    ]
+    self.assertEmpty(leftover_tmp)
 
 
 if __name__ == "__main__":

@@ -15,13 +15,17 @@
 
 import abc
 import collections
+from collections.abc import Iterator, Mapping
+import contextlib
 import dataclasses
 import glob
 import itertools
 import os
 import re
+import tempfile
+import threading
 import time
-from typing import Mapping, override
+from typing import Any, IO, override
 
 from absl import logging
 from etils import epath
@@ -33,8 +37,18 @@ import numpy as np
 _PARAM_FIELDS = dataclasses.fields(embedding.SparseDenseMatmulInputStats)
 
 
+def _empty_params() -> dict[str, dict[str, np.ndarray]]:
+  return {field.name: {} for field in _PARAM_FIELDS}
+
+
 class BaseFileFDOClient(fdo_client.FDOClient):
-  """Base FDO client for file-based storage implementations."""
+  """Base FDO client for file-based storage implementations.
+
+  `record`, `publish`, and `load` are synchronized with an internal lock so
+  background input threads and the training thread can call them safely from
+  different threads. `load` returns fresh dictionary copies that are isolated
+  from later `record` calls.
+  """
 
   _FILE_NAME: str = 'fdo_stats'
   _FILE_EXTENSION: str = ''
@@ -46,13 +60,36 @@ class BaseFileFDOClient(fdo_client.FDOClient):
   ):
     self._base_dir = epath.Path(base_dir)
     self._retain_history = retain_history
+    # Serializes `record`, `publish`, and `load` (reentrant so subclasses can
+    # hold it while calling base methods).
+    self._lock = threading.RLock()
+    self._last_file_timestamp = 0
     # We store the params in a dict for easy updation and as an intermediate
     # format between SparseDenseMatmulInputStats and separate files.
     # param_name -> table_name -> stats
-    self._params: dict[str, dict[str, np.ndarray]] = {
-        field.name: collections.defaultdict(lambda: np.zeros(0, dtype=np.int32))
-        for field in _PARAM_FIELDS
-    }
+    self._params: dict[str, dict[str, np.ndarray]] = _empty_params()
+
+  def _should_collapse_history(self) -> bool:
+    """Returns whether recorded stats should be collapsed to elementwise max."""
+    return not self._retain_history
+
+  def _merge_params_locked(
+      self, incoming: Mapping[str, Mapping[str, np.ndarray]]
+  ) -> None:
+    """Merges `incoming` stats into `_params`. Caller must hold `_lock`."""
+    for param_name, param_value in incoming.items():
+      if param_name not in self._params:
+        logging.warning('Unsupported FDO stats: %s', param_name)
+        continue
+      target = self._params[param_name]
+      for table_name, stats in param_value.items():
+        if table_name not in target:
+          target[table_name] = stats
+        else:
+          target[table_name] = np.vstack((target[table_name], stats))
+
+    if self._should_collapse_history():
+      self._collapse_history()
 
   @override
   def record(self, data: embedding.SparseDenseMatmulInputStats) -> None:
@@ -65,11 +102,10 @@ class BaseFileFDOClient(fdo_client.FDOClient):
     Args:
       data: A mapping representing data to be recorded.
     """
-    # We convert the dataclass to dict for easy traversal.
+    # Convert the dataclass to normalized arrays before taking `_lock`.
+    incoming: dict[str, dict[str, np.ndarray]] = {}
     for param_name, param_value in dataclasses.asdict(data).items():
-      if param_name not in self._params:
-        logging.warning('Unsupported FDO stats: %s', param_name)
-        continue
+      table_stats: dict[str, np.ndarray] = {}
       for table_name, stats in param_value.items():
         logging.vlog(
             2,
@@ -78,24 +114,22 @@ class BaseFileFDOClient(fdo_client.FDOClient):
             table_name,
             stats,
         )
-        stats = np.asarray(stats, dtype=np.int64)
-        if table_name not in self._params[param_name]:
-          self._params[param_name][table_name] = stats
-        else:
-          self._params[param_name][table_name] = np.vstack(
-              (self._params[param_name][table_name], stats)
-          )
+        table_stats[table_name] = np.asarray(stats, dtype=np.int64)
+      incoming[param_name] = table_stats
 
-    if not self._retain_history:
-      self._collapse_history()
+    with self._lock:
+      self._merge_params_locked(incoming)
 
   def _take_axis_max(self, x: np.ndarray) -> np.ndarray:
-    if x.ndim > 1:
+    if not np.isscalar(x) and x.ndim > 1:
       return np.max(x, axis=0)
     return x
 
   def _collapse_history(self) -> None:
-    """Collapses multi-row stat arrays along axis 0 to their elementwise max."""
+    """Collapses multi-row stat arrays along axis 0 to their elementwise max.
+
+    The caller must hold `_lock`.
+    """
     for param_name, param_value in self._params.items():
       self._params[param_name] = {
           k: self._take_axis_max(v) for k, v in param_value.items()
@@ -103,12 +137,15 @@ class BaseFileFDOClient(fdo_client.FDOClient):
 
   # LINT.IfChange(generate_file_name)
   def _generate_file_name(self) -> str:
-    """Generates a file name for the stats."""
+    """Generates a unique, monotonically ordered file name for the stats."""
     # File Format: `fdo_stats_<process_id>_<timestamp>.<ext>`
+    with self._lock:
+      timestamp = max(time.time_ns(), self._last_file_timestamp + 1)
+      self._last_file_timestamp = timestamp
     filename = '{}_{}_{}.{}'.format(
         self._FILE_NAME,
         jax.process_index(),
-        time.time_ns(),
+        timestamp,
         self._FILE_EXTENSION,
     )
     return os.fspath(self._base_dir / filename)
@@ -171,62 +208,106 @@ class BaseFileFDOClient(fdo_client.FDOClient):
           stats[key] = np.max(np.vstack((stats[key], value)), axis=0)
     return stats
 
+  def _clear_params_locked(self) -> None:
+    """Resets per-field stats dicts while preserving outer field keys."""
+    self._params = _empty_params()
+
+  @contextlib.contextmanager
+  def _atomic_write_file(
+      self, mode: str = 'wb', *, newline: str | None = None
+  ) -> Iterator[IO[Any]]:
+    """Yields a temp file and atomically replaces the target file on success."""
+    file_name = self._generate_file_name()
+    logging.info('Write stats to %s', file_name)
+    tmp_path: str | None = None
+    try:
+      with tempfile.NamedTemporaryFile(
+          mode=mode,
+          newline=newline,
+          dir=os.path.dirname(file_name) or '.',
+          prefix='.tmp_',
+          suffix=f'.{self._FILE_EXTENSION}',
+          delete=False,
+      ) as tmp_f:
+        tmp_path = tmp_f.name
+        yield tmp_f
+      os.replace(tmp_path, file_name)
+    except BaseException:
+      if tmp_path is not None:
+        try:
+          os.unlink(tmp_path)
+        except OSError:
+          pass
+      raise
+
+  def _merged_stats_locked(self) -> dict[str, np.ndarray]:
+    """Returns `{table_suffix: stats}` from `_params`; caller holds `_lock`."""
+    merged_stats: dict[str, np.ndarray] = {}
+    for field in _PARAM_FIELDS:
+      param_value = self._params.get(field.name)
+      if not param_value:
+        continue
+      for table_name, stats in param_value.items():
+        merged_stats[f'{table_name}{field.metadata["suffix"]}'] = stats
+    return merged_stats
+
   @override
   def publish(self) -> None:
     """Publishes locally accumulated stats to a file in the base_dir."""
-    merged_stats = {}
-    for field in _PARAM_FIELDS:
-      for table_name, stats in self._params[field.name].items():
-        merged_stats[f'{table_name}{field.metadata["suffix"]}'] = stats
-    self._write_to_file(merged_stats)
+    with self._lock:
+      self._write_to_file(self._merged_stats_locked())
 
   @override
   def load(self) -> embedding.SparseDenseMatmulInputStats:
     """Loads state of local FDO client from disk.
 
     Reads all files in the base_dir and aggregates stats.
+
     Returns:
-      A tuple of (max_ids_per_partition, max_unique_ids_per_partition)
+      A `SparseDenseMatmulInputStats` populated with fresh dictionary copies
+      isolated from future `record` calls.
     Raises:
       FileNotFoundError: If no stats files are found in the base_dir.
       ValueError: If the stats files do not have expected keys for max ids and
       max unique ids.
     """
     # TODO(b/393435682): Fallback to default limits if no stats on disk.
-    # read files from base_dir and aggregate stats.
-    files_glob = os.fspath(
-        self._base_dir / '{}*.{}'.format(self._FILE_NAME, self._FILE_EXTENSION)
-    )
-    stats = self._read_from_file(files_glob)
-    # We convert the files back to intermediate dict and return the
-    # SparseDenseMatmulInputStats.
-    result: dict[str, dict[str, np.ndarray]] = {
-        field.name: {} for field in _PARAM_FIELDS
-    }
-    for file_name, file_stats in stats.items():
-      valid_file_name = False
-      for field in _PARAM_FIELDS:
-        if file_name.endswith(field.metadata['suffix']):
-          table_name = file_name[: -len(field.metadata['suffix'])]
-          result[field.name][table_name] = file_stats
-          valid_file_name = True
-          break
-      if not valid_file_name:
-        raise ValueError(
-            f'Unexpected file name: {file_name}, expected to end with'
-            f' {[field.metadata["suffix"] for field in _PARAM_FIELDS]}'
-        )
-    self._params = result
-    return embedding.SparseDenseMatmulInputStats(
-        max_ids_per_partition=result['max_ids_per_partition'],
-        max_unique_ids_per_partition=result['max_unique_ids_per_partition'],
-        required_buffer_size_per_sc=result['required_buffer_size_per_sc'],
-        # Files already max-merge drop counts; collapse to scalar int schema.
-        id_drop_counters={
-            k: int(np.max(v)) if v.size else 0
-            for k, v in result['id_drop_counters'].items()
-        },
-    )
+    with self._lock:
+      files_glob = os.fspath(
+          self._base_dir
+          / '{}*.{}'.format(self._FILE_NAME, self._FILE_EXTENSION)
+      )
+      stats = self._read_from_file(files_glob)
+      # Convert the files back to the intermediate dict.
+      result = _empty_params()
+      for file_name, file_stats in stats.items():
+        valid_file_name = False
+        for field in _PARAM_FIELDS:
+          if file_name.endswith(field.metadata['suffix']):
+            table_name = file_name[: -len(field.metadata['suffix'])]
+            result[field.name][table_name] = file_stats
+            valid_file_name = True
+            break
+        if not valid_file_name:
+          raise ValueError(
+              f'Unexpected file name: {file_name}, expected to end with'
+              f' {[field.metadata["suffix"] for field in _PARAM_FIELDS]}'
+          )
+      self._params = result
+      return embedding.SparseDenseMatmulInputStats(
+          max_ids_per_partition=dict(self._params['max_ids_per_partition']),
+          max_unique_ids_per_partition=dict(
+              self._params['max_unique_ids_per_partition']
+          ),
+          required_buffer_size_per_sc=dict(
+              self._params['required_buffer_size_per_sc']
+          ),
+          # Files already max-merge drop counts; collapse to scalar int schema.
+          id_drop_counters={
+              k: int(np.max(v)) if v.size else 0
+              for k, v in self._params['id_drop_counters'].items()
+          },
+      )
 
 
 class NPZFileFDOClient(BaseFileFDOClient):
@@ -258,15 +339,14 @@ class NPZFileFDOClient(BaseFileFDOClient):
 
   @override
   def _write_to_file(self, stats: Mapping[str, np.ndarray]) -> None:
-    """Writes stats to a npz file."""
-    file_name = self._generate_file_name()
-    logging.info('Write stats to %s', file_name)
-    # Typeshed stubs for savez do not accept dictionary unpacking of
-    # Mapping[str, np.ndarray].
-    jax.numpy.savez(file_name, **stats)  # pyrefly: ignore[bad-argument-type]
+    """Writes stats atomically to a npz file via a temporary file."""
+    with self._atomic_write_file(mode='wb') as tmp_f:
+      # Typeshed stubs for savez do not accept dictionary unpacking of
+      # Mapping[str, np.ndarray].
+      jax.numpy.savez(tmp_f, **stats)  # pyrefly: ignore[bad-argument-type]
 
   @override
   def _read_file(self, file_name: str) -> Mapping[str, np.ndarray]:
     """Reads stats from a single npz file."""
-    loaded = np.load(file_name)
-    return {key: loaded[key] for key in loaded.files}
+    with np.load(file_name) as loaded:
+      return {key: loaded[key] for key in loaded.files}

@@ -14,10 +14,10 @@
 """An FDO client implementation that uses CSV files as storage."""
 
 import collections
+from collections.abc import Mapping
 import csv
-from typing import Mapping, override
+from typing import override
 
-from absl import logging
 from jax_tpu_embedding.sparsecore.lib.fdo import file_fdo_client
 import numpy as np
 
@@ -44,12 +44,9 @@ class CSVFileFDOClient(file_fdo_client.BaseFileFDOClient):
 
   @override
   def _write_to_file(self, stats: Mapping[str, np.ndarray]) -> None:
-    """Writes stats to a csv file."""
-    file_name = self._generate_file_name()
-    logging.info('Write stats to %s', file_name)
-
-    with open(file_name, 'w', newline='') as f:
-      writer = csv.writer(f)
+    """Writes stats atomically to a csv file via a temporary file."""
+    with self._atomic_write_file(mode='w', newline='') as tmp_f:
+      writer = csv.writer(tmp_f)
       writer.writerow(['key', 'values'])
       for key, array in stats.items():
         array = array.astype(np.int64)

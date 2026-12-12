@@ -45,6 +45,8 @@ py_test(
     name = "file_fdo_client_test",
     srcs = ["file_fdo_client_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
+    # The concurrency tests need their threads to run on separate cores.
+    tags = ["cpu:4"],
     type_checking = True,
     deps = [
         ":file_fdo_client",
@@ -61,7 +63,6 @@ py_library(
     type_checking = True,
     deps = [
         ":file_fdo_client",
-        pypi_requirement("absl/logging"),
         pypi_requirement("numpy"),
     ],
 )
@@ -69,6 +70,9 @@ py_library(
 py_test(
     name = "csv_file_fdo_client_test",
     srcs = ["csv_file_fdo_client_test.py"],
+    env = {"JAX_PLATFORMS": "cpu"},
+    # The concurrency tests need their threads to run on separate cores.
+    tags = ["cpu:4"],
     type_checking = True,
     deps = [
         ":csv_file_fdo_client",
