@@ -47,6 +47,18 @@ TEST(CooFormatTest, KeyLayoutInt32EmbedsBucketColAndData) {
   EXPECT_EQ(KeyLayout<int32_t>::GetDataFromKey(key), 7U);
 }
 
+TEST(CooFormatTest, KeyLayoutInt32HandlesZeroShift) {
+  const KeyLayout<int32_t> layout = KeyLayout<int32_t>::Make(/*num_scs_bit=*/0);
+  constexpr uint32_t kColId = 0x12345678U;
+
+  const uint64_t key =
+      layout.GetGroupingKey(kColId, /*data=*/11U, /*create_buckets=*/false);
+
+  EXPECT_EQ(KeyLayout<int32_t>::GetRotatedColIdFromKey(key), kColId);
+  EXPECT_EQ(layout.GetColIdFromKey(key), kColId);
+  EXPECT_EQ(KeyLayout<int32_t>::GetDataFromKey(key), 11U);
+}
+
 TEST(CooFormatTest, KeyLayoutInt64EmbedsBucketColAndData) {
   const KeyLayout<int64_t> layout =
       KeyLayout<int64_t>::Make(/*num_scs_bit=*/8, /*max_local_emb_id=*/1 << 24);

@@ -227,7 +227,7 @@ class KeyLayout<int32_t> : public internal::KeyLayoutBase {
     DCHECK_LE(data, kDataMask);
 
     // [global_sc_id, local_embedding_id]
-    const uint32_t rotated_col_id = absl::rotr(col_id, num_scs_bit_);
+    const uint32_t rotated_col_id = RotateRight32(col_id, num_scs_bit_);
 
     return (uint64_t{bucket_id} << kBucketIdOffset) |
            (uint64_t{rotated_col_id} << kRotatedColIdOffset) |
@@ -241,12 +241,26 @@ class KeyLayout<int32_t> : public internal::KeyLayoutBase {
   }
 
   uint32_t GetColIdFromKey(uint64_t key) const {
-    return absl::rotl(GetRotatedColIdFromKey(key), num_scs_bit_);
+    return RotateLeft32(GetRotatedColIdFromKey(key), num_scs_bit_);
   }
 
  private:
   explicit constexpr KeyLayout(uint32_t num_scs_bit)
       : num_scs_bit_(num_scs_bit) {}
+
+  // Branchless 32-bit rotates for unsigned shift counts. Avoids libc++'s
+  // `std::rotr`/`std::rotl` (aliased by `absl::rotr`/`absl::rotl`), which lack
+  // `always_inline` and emit signed-count modulo/branch sequences instead of a
+  // single `ror`/`rol` instruction inside per-ID hot loops.
+  static constexpr uint32_t RotateRight32(uint32_t x, uint32_t shift) noexcept {
+    const uint32_t r = shift & 31U;
+    return (x >> r) | (x << ((32U - r) & 31U));
+  }
+
+  static constexpr uint32_t RotateLeft32(uint32_t x, uint32_t shift) noexcept {
+    const uint32_t r = shift & 31U;
+    return (x << r) | (x >> ((32U - r) & 31U));
+  }
 
   uint32_t num_scs_bit_ = 0;
 };
