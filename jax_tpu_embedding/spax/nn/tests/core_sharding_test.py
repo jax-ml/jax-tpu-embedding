@@ -209,6 +209,41 @@ class CoreShardingTest(absltest.TestCase):
     self.assertIn("reduce(", hlo_text)
     self.assertIn("ragged-all-to-all", hlo_text)
 
+  def test_collectives_disable_spmem_bounce_buffer_frontend_attr(self):
+    meta = jnp.ones((4, 2), dtype=jnp.int32)
+    hlo_default = (
+        jax.jit(
+            jax.shard_map(
+                lambda m: nn.collectives.all_to_all_metadata_sc(
+                    m[0], sharded_axis="shard"
+                )[None, :],
+                mesh=self.mesh,
+                in_specs=P("shard", None),
+                out_specs=P("shard", None),
+            )
+        )
+        .lower(meta)
+        .as_text("hlo")
+    )
+    hlo_disabled = (
+        jax.jit(
+            jax.shard_map(
+                lambda m: nn.collectives.all_to_all_metadata_sc(
+                    m[0],
+                    sharded_axis="shard",
+                    disable_spmem_bounce_buffer=True,
+                )[None, :],
+                mesh=self.mesh,
+                in_specs=P("shard", None),
+                out_specs=P("shard", None),
+            )
+        )
+        .lower(meta)
+        .as_text("hlo")
+    )
+    self.assertNotIn("_xla_sc_disable_spmem_bounce_buffer", hlo_default)
+    self.assertIn('_xla_sc_disable_spmem_bounce_buffer="true"', hlo_disabled)
+
 
 if __name__ == "__main__":
   absltest.main()

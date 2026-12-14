@@ -17,6 +17,7 @@ from collections.abc import Sequence
 import functools
 
 import jax
+from jax.experimental import xla_metadata
 from jax.experimental.scheduling_groups import xla_metadata_call
 from jax.lax import ragged_all_to_all
 import jax.numpy as jnp
@@ -37,9 +38,14 @@ def ragged_a2a_sc(
     recv_counts: jax.Array,
     *,
     sharded_axis: str | Sequence[str] = "i",
+    disable_spmem_bounce_buffer: bool = False,
 ) -> jax.Array:
   """Wrapper for ragged all to all collective on SparseCore."""
   call = functools.partial(ragged_all_to_all, axis_name=sharded_axis)
+  if disable_spmem_bounce_buffer:
+    call = xla_metadata.set_xla_metadata(
+        _xla_sc_disable_spmem_bounce_buffer=True
+    )(call)
   if not sc_region.in_sc_region():
     call = xla_metadata_call(
         call, compute_type="tpu_embedding", inlineable="false"
@@ -63,6 +69,7 @@ def ragged_a2a_ids_sc(
     recv_counts: jax.Array,
     *,
     sharded_axis: str | Sequence[str] = "i",
+    disable_spmem_bounce_buffer: bool = False,
 ) -> jax.Array:
   """Ragged all-to-all of a 1D id array on SparseCore.
 
@@ -81,6 +88,7 @@ def ragged_a2a_ids_sc(
     recv_offsets: Offset in each receiver's `output` of the ids sent to it.
     recv_counts: Number of ids received from each device.
     sharded_axis: Sharding mesh axis name(s).
+    disable_spmem_bounce_buffer: Whether to disable the SPMEM bounce buffer.
 
   Returns:
     `output` with the received ids written into it.
@@ -103,6 +111,7 @@ def ragged_a2a_ids_sc(
           for x in (send_offsets, send_counts, recv_offsets, recv_counts)
       ),
       sharded_axis=sharded_axis,
+      disable_spmem_bounce_buffer=disable_spmem_bounce_buffer,
   )
   return jnp.reshape(received, output.shape)
 
@@ -112,6 +121,7 @@ def all_to_all_metadata_sc(
     *,
     sharded_axis: str | Sequence[str] = "i",
     output: jax.Array | None = None,
+    disable_spmem_bounce_buffer: bool = False,
 ) -> jax.Array:
   """Coordinates metadata across devices using ragged all-to-all.
 
@@ -127,6 +137,7 @@ def all_to_all_metadata_sc(
       Defaults to zeros with `num_rows == num_devices`. Callers issuing several
       metadata all-to-alls in one fused SparseCore region should pass a distinct
       output buffer for each call.
+    disable_spmem_bounce_buffer: Whether to disable the SPMEM bounce buffer.
 
   Returns:
     The coordinated 1D metadata array of shape `[num_rows]`.
@@ -148,5 +159,6 @@ def all_to_all_metadata_sc(
       output_offsets,
       counts,
       sharded_axis=sharded_axis,
+      disable_spmem_bounce_buffer=disable_spmem_bounce_buffer,
   )
   return outputs_padded[:, 0]
