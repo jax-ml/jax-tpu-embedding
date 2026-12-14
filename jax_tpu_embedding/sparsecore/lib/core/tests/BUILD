@@ -30,6 +30,7 @@ py_library(
 
 cc_test(
     name = "input_preprocessing_threads_test",
+    timeout = "short",
     srcs = ["input_preprocessing_threads_test.cc"],
     env = {"JAX_PLATFORMS": "cpu"},
     deps = [
@@ -41,6 +42,7 @@ cc_test(
 
 cc_test(
     name = "input_preprocessing_util_test",
+    timeout = "short",
     srcs = ["input_preprocessing_util_test.cc"],
     env = {"JAX_PLATFORMS": "cpu"},
     deps = [
@@ -60,6 +62,7 @@ cc_test(
 
 cc_test(
     name = "input_preprocessing_test_cc",
+    timeout = "short",
     srcs = ["input_preprocessing_test.cc"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:abstract_input_batch",
@@ -91,6 +94,7 @@ cc_test(
 
 py_test(
     name = "input_preprocessing_test",
+    timeout = "short",
     srcs = [
         "input_preprocessing_test.py",
     ],
@@ -123,6 +127,7 @@ py_test(
 
 py_test(
     name = "pybind_input_preprocessing_test",
+    timeout = "short",
     srcs = [
         "pybind_input_preprocessing_test.py",
     ],
@@ -176,6 +181,7 @@ cc_test(
 
 cc_test(
     name = "ragged_tensor_input_batch_test",
+    timeout = "short",
     srcs = ["ragged_tensor_input_batch_test.cc"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:coo_format",
@@ -208,6 +214,7 @@ cc_test(
 
 cc_test(
     name = "sparse_coo_input_stream_test",
+    timeout = "short",
     srcs = ["sparse_coo_input_stream_test.cc"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:abstract_input_batch",

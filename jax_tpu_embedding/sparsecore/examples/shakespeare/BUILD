@@ -22,6 +22,7 @@ package(
 
 tpu_py_strict_test(
     name = "jax_sc_shakespeare_jit_test",
+    timeout = "short",
     srcs = ["jax_sc_shakespeare_jit.py"],
     args = [
         # "--vmodule=jax_sc_shakespeare_jit=1",
@@ -111,6 +112,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "jax_sc_shakespeare_jit_flax_nnx_test",
+    timeout = "short",
     srcs = ["jax_sc_shakespeare_jit_flax_nnx.py"],
     args = [
         "--checkpoint_dir=TEST_UNDECLARED_OUTPUTS_DIR/checkpoints",
@@ -142,6 +144,7 @@ tpu_py_strict_test(
 # restoring on a 2x2x1 TPU topology.
 tpu_py_strict_test(
     name = "jax_sc_shakespeare_jit_flax_nnx_restore_test",
+    timeout = "short",
     srcs = ["jax_sc_shakespeare_jit_flax_nnx.py"],
     args = [
         "--checkpoint_dir=TEST_UNDECLARED_OUTPUTS_DIR/checkpoints",

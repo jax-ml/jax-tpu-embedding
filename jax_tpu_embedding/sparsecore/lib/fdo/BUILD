@@ -43,6 +43,7 @@ py_library(
 
 py_test(
     name = "file_fdo_client_test",
+    timeout = "short",
     srcs = ["file_fdo_client_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
     # The concurrency tests need their threads to run on separate cores.
@@ -69,6 +70,7 @@ py_library(
 
 py_test(
     name = "csv_file_fdo_client_test",
+    timeout = "short",
     srcs = ["csv_file_fdo_client_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
     # The concurrency tests need their threads to run on separate cores.

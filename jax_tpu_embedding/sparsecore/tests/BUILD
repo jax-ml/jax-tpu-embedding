@@ -22,6 +22,7 @@ package(
 
 py_test(
     name = "version_test",
+    timeout = "short",
     srcs = ["version_test.py"],
     data = ["//jax_tpu_embedding/sparsecore:version"],
     type_checking = True,
@@ -53,6 +54,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "jax_spmd_tc_with_sc_tests",
+    timeout = "short",
     srcs = ["jax_spmd_tc_with_sc_tests.py"],
     deps = [
         "//jax_tpu_embedding/sparsecore/examples/models/shakespeare:dataset",

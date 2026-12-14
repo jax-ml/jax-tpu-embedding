@@ -39,6 +39,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "autograd_test",
+    timeout = "short",
     srcs = [
         "autograd_test.py",
     ],
@@ -60,6 +61,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "embed_optimizer_test",
+    timeout = "short",
     srcs = ["embed_optimizer_test.py"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/flax/linen:embed_optimizer",

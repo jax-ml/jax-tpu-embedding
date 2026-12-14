@@ -115,6 +115,7 @@ cc_library(
 
 cc_test(
     name = "all_reduce_test",
+    timeout = "short",
     srcs = ["all_reduce_test.cc"],
     deps = [
         ":all_reduce_cc_grpc_proto",

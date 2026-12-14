@@ -42,6 +42,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "local_sparse_dense_matmul_test",
+    timeout = "short",
     srcs = ["local_sparse_dense_matmul_test.py"],
     args = [
         # TODO(b/433283451): remove this flag once this is fixed.
@@ -59,6 +60,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sparse_dense_matmul_csr_minibatching_test",
+    timeout = "short",
     srcs = [
         "sparse_dense_matmul_csr_minibatching_test.py",
     ],
@@ -77,6 +79,7 @@ tpu_py_strict_test(
 
 py_test(
     name = "sparse_dense_matmul_activation_unstack_test",
+    timeout = "short",
     srcs = ["sparse_dense_matmul_activation_unstack_test.py"],
     type_checking = True,
     deps = [
@@ -88,6 +91,7 @@ py_test(
 
 py_test(
     name = "sparse_dense_matmul_gradient_stack_test",
+    timeout = "short",
     srcs = ["sparse_dense_matmul_gradient_stack_test.py"],
     type_checking = True,
     deps = [
@@ -118,6 +122,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sparse_dense_matmul_grad_with_adagrad_minibatching_test",
+    timeout = "short",
     srcs = [
         "sparse_dense_matmul_grad_with_adagrad_minibatching_test.py",
     ],
@@ -154,6 +159,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sparse_dense_matmul_grad_with_sgd_test",
+    timeout = "short",
     srcs = [
         "sparse_dense_matmul_grad_with_sgd_test.py",
     ],

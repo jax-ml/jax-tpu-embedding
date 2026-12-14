@@ -22,6 +22,7 @@ package(
 
 py_test(
     name = "preprocess_sparse_dense_matmul_input_test",
+    timeout = "short",
     srcs = [
         "preprocess_sparse_dense_matmul_input_test.py",
     ],
@@ -61,6 +62,7 @@ py_binary(
 # (Uses default value for num_features and num_samples ignoring the args below.)
 py_test(
     name = "preprocess_input_benchmarks_test",
+    timeout = "short",
     srcs = ["preprocess_input_benchmarks.py"],
     args = [
         "--num_features=5",
@@ -98,6 +100,7 @@ py_library(
 
 py_test(
     name = "test_utils_test",
+    timeout = "short",
     srcs = ["test_utils_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
     type_checking = True,
@@ -170,6 +173,7 @@ py_test(
 
 tpu_py_strict_test(
     name = "embedding_test",
+    timeout = "short",
     srcs = [
         "embedding_test.py",
     ],
@@ -211,6 +215,7 @@ tpu_py_strict_test(
 
 py_test(
     name = "embedding_spec_test",
+    timeout = "short",
     srcs = ["embedding_spec_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
     type_checking = True,
@@ -247,6 +252,7 @@ py_test(
 
 tpu_py_strict_test(
     name = "minibatching_test",
+    timeout = "short",
     srcs = ["minibatching_test.py"],
     deps = [
         ":test_utils",
@@ -263,6 +269,7 @@ tpu_py_strict_test(
 
 py_test(
     name = "custom_optimizer_lowering_test",
+    timeout = "short",
     srcs = ["custom_optimizer_lowering_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
     type_checking = True,
@@ -276,6 +283,7 @@ py_test(
 
 py_test(
     name = "embedding_pipelining_utils_test",
+    timeout = "short",
     srcs = ["embedding_pipelining_utils_test.py"],
     env = {"JAX_PLATFORMS": "cpu"},
     type_checking = True,
@@ -292,7 +300,7 @@ py_test(
 py_test(
     name = "large_table_test",
     size = "large",
-    timeout = "long",
+    timeout = "moderate",
     srcs = ["large_table_test.py"],
     args = [
         # TPU chip configuration,
