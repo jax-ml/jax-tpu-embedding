@@ -15,7 +15,7 @@
 
 import abc
 import collections
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 import contextlib
 import dataclasses
 import glob
@@ -215,7 +215,7 @@ class BaseFileFDOClient(fdo_client.FDOClient):
   @contextlib.contextmanager
   def _atomic_write_file(
       self, mode: str = 'wb', *, newline: str | None = None
-  ) -> Iterator[IO[Any]]:
+  ) -> Generator[IO[Any]]:
     """Yields a temp file and atomically replaces the target file on success."""
     file_name = self._generate_file_name()
     logging.info('Write stats to %s', file_name)

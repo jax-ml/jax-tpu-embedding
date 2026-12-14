@@ -134,6 +134,7 @@ untyped-def-behavior = "check-and-infer-return-any"
 
 [tool.pyrefly.errors]
 unused-ignore = "error"
+deprecated = "error"
 
 # Strict preset
 missing-override-decorator = "error"
