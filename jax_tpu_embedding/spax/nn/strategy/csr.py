@@ -19,7 +19,6 @@ from typing import Any, override
 
 import jax
 from jax.experimental import xla_metadata
-from jax.experimental.scheduling_groups import xla_metadata_call
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 from jax_tpu_embedding.spax.nn import collectives
@@ -164,7 +163,9 @@ def _run_sparse_map_row(map_fn, csrs, *args, **kwargs):
     return primitives.sparse_map_row(map_fn, csrs, *args, **kwargs)
 
   @jax.jit
-  @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+  @xla_metadata.xla_metadata_call(
+      compute_type="tpu_embedding", inlineable="false"
+  )
   def run_func(c, *a):
     return primitives.sparse_map_row(map_fn, c, *a, **kwargs)
 
@@ -796,7 +797,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     if sc_region.in_sc_region():
       return forward_fn
 
-    return xla_metadata_call(
+    return xla_metadata.xla_metadata_call(
         sc_region.sc_region()(forward_fn),
         compute_type="tpu_embedding",
         inlineable="false",

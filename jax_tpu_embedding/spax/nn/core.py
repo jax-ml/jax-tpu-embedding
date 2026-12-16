@@ -18,7 +18,7 @@ import dataclasses
 from typing import Any
 
 import jax
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 from jax.sharding import PartitionSpec
 from jax_tpu_embedding.sparsecore.lib.nn import quantization_spec
 from jax_tpu_embedding.spax.nn import combiner as combiner_lib
@@ -548,7 +548,7 @@ def lookup[TableTree: PyTree[jax.Array]](
         sharded_axes,
     )
 
-  _sc_lookup = xla_metadata_call(
+  _sc_lookup = xla_metadata.xla_metadata_call(
       sc_region.sc_region()(_sc_lookup),
       compute_type="tpu_embedding",
       inlineable="false",
@@ -821,7 +821,7 @@ def apply_and_update[TableTree: PyTree[jax.Array]](
         replicate_axes_tree,
     )
 
-  _sc_step = xla_metadata_call(
+  _sc_step = xla_metadata.xla_metadata_call(
       sc_region.sc_region()(_sc_step),
       compute_type="tpu_embedding",
       inlineable="false",

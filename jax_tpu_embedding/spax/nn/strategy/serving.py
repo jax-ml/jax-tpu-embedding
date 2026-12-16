@@ -19,7 +19,6 @@ from typing import Any, override
 
 import jax
 from jax.experimental import xla_metadata
-from jax.experimental.scheduling_groups import xla_metadata_call
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 from jax_tpu_embedding.spax.nn import combiner as combiner_lib
@@ -137,7 +136,7 @@ class ServingLookupStrategy(base.LookupStrategy):
     """Wraps forward pipeline in a single fused SparseCore computation."""
     if sc_region.in_sc_region():
       return forward_fn
-    return xla_metadata_call(
+    return xla_metadata.xla_metadata_call(
         sc_region.sc_region()(forward_fn),
         compute_type="tpu_embedding",
         inlineable="false",

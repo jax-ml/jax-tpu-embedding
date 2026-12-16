@@ -18,7 +18,6 @@ import functools
 
 import jax
 from jax.experimental import xla_metadata
-from jax.experimental.scheduling_groups import xla_metadata_call
 from jax.lax import ragged_all_to_all
 import jax.numpy as jnp
 from jax_tpu_embedding.spax.nn import sc_region
@@ -47,7 +46,7 @@ def ragged_a2a_sc(
         _xla_sc_disable_spmem_bounce_buffer=True
     )(call)
   if not sc_region.in_sc_region():
-    call = xla_metadata_call(
+    call = xla_metadata.xla_metadata_call(
         call, compute_type="tpu_embedding", inlineable="false"
     )
   return call(
