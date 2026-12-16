@@ -32,6 +32,7 @@ py_test(
 
 py_test(
     name = "quantization_test",
+    timeout = "short",
     srcs = ["quantization_test.py"],
     type_checking = True,
     deps = [
@@ -46,6 +47,7 @@ py_test(
 
 py_test(
     name = "sharding_test",
+    timeout = "short",
     srcs = ["sharding_test.py"],
     type_checking = True,
     deps = [
@@ -60,6 +62,7 @@ py_test(
 
 py_test(
     name = "strategy_context_test",
+    timeout = "short",
     srcs = ["strategy_context_test.py"],
     type_checking = True,
     deps = [
@@ -71,6 +74,7 @@ py_test(
 
 py_test(
     name = "dense_test",
+    timeout = "short",
     srcs = ["dense_test.py"],
     type_checking = True,
     deps = [
@@ -85,6 +89,7 @@ py_test(
 
 py_test(
     name = "ragged_test",
+    timeout = "short",
     srcs = ["ragged_test.py"],
     type_checking = True,
     deps = [
@@ -99,6 +104,7 @@ py_test(
 
 py_test(
     name = "csr_test",
+    timeout = "short",
     srcs = ["csr_test.py"],
     type_checking = True,
     deps = [
@@ -131,6 +137,7 @@ py_test(
 
 py_test(
     name = "serving_fixtures_test",
+    timeout = "short",
     srcs = ["serving_fixtures_test.py"],
     type_checking = True,
     deps = [
@@ -175,6 +182,7 @@ py_test(
 
 tpu_py_strict_test(
     name = "pallas_serving_tpu_test",
+    timeout = "short",
     srcs = ["pallas_serving_tpu_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/nn",
@@ -190,6 +198,7 @@ tpu_py_strict_test(
 
 py_test(
     name = "core_test",
+    timeout = "short",
     srcs = ["core_test.py"],
     type_checking = True,
     deps = [
@@ -204,6 +213,7 @@ py_test(
 
 py_test(
     name = "core_sharding_test",
+    timeout = "short",
     srcs = ["core_sharding_test.py"],
     type_checking = True,
     deps = [
@@ -234,6 +244,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sparse_map_embedding_test",
+    timeout = "long",
     srcs = ["sparse_map_embedding_test.py"],
     # Each case compiles a sharded CSR lookup or update (~15-30 s); sharding
     # keeps every shard well under the default test timeout.

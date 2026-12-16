@@ -21,6 +21,7 @@ package(
 
 tpu_py_strict_test(
     name = "sc_pallas_lookup_test",
+    timeout = "short",
     srcs = ["sc_pallas_lookup_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/kernels",

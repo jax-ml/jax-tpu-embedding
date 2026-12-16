@@ -22,6 +22,7 @@ package(
 
 tpu_py_strict_test(
     name = "dynamic_slice_csr_test",
+    timeout = "short",
     srcs = ["dynamic_slice_csr_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",
@@ -35,6 +36,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sc_gather_scatter_tpu_embedding_test",
+    timeout = "short",
     srcs = ["sc_gather_scatter_tpu_embedding_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",
@@ -49,6 +51,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sc_gather_test",
+    timeout = "short",
     srcs = ["sc_gather_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",
@@ -61,6 +64,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sc_bincount_test",
+    timeout = "short",
     srcs = ["sc_bincount_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives:sc_bincount",
@@ -74,6 +78,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sc_sparse_gather_test",
+    timeout = "short",
     srcs = ["sc_sparse_gather_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",
@@ -87,6 +92,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sc_scatter_test",
+    timeout = "short",
     srcs = ["sc_scatter_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",
@@ -100,6 +106,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sc_all_to_all_test",
+    timeout = "short",
     srcs = ["sc_all_to_all_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",
@@ -114,6 +121,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sparse_map_row_test",
+    timeout = "short",
     srcs = ["sparse_map_row_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",
@@ -126,6 +134,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sparse_iota_test",
+    timeout = "short",
     srcs = ["sparse_iota_test.py"],
     shard_count = 9,
     deps = [
@@ -140,6 +149,7 @@ tpu_py_strict_test(
 
 py_test(
     name = "sc_pad_value_test",
+    timeout = "short",
     srcs = ["sc_pad_value_test.py"],
     type_checking = True,
     deps = [
@@ -153,6 +163,7 @@ py_test(
 
 tpu_py_strict_test(
     name = "sc_coo_to_csr_test",
+    timeout = "short",
     srcs = ["sc_coo_to_csr_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",
@@ -165,6 +176,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "sc_sort_lexicographic_test",
+    timeout = "short",
     srcs = ["sc_sort_lexicographic_test.py"],
     deps = [
         "//jax_tpu_embedding/spax/primitives",

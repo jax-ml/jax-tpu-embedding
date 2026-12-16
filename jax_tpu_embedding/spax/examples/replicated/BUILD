@@ -22,6 +22,7 @@ package(
 
 tpu_py_strict_test(
     name = "toy_model_test",
+    timeout = "short",
     srcs = ["toy_model.py"],
     args = [
         # "--vmodule=toy_model=1",
@@ -40,6 +41,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "toy_model_autograd_test",
+    timeout = "short",
     srcs = ["toy_model_autograd.py"],
     args = [
         # "--vmodule=toy_model_autograd=1",
@@ -58,6 +60,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "toy_model_manualgrad_test",
+    timeout = "short",
     srcs = ["toy_model_manualgrad.py"],
     args = [
         # "--vmodule=toy_model_manualgrad=1",
@@ -98,6 +101,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "toy_rep_standard_test",
+    timeout = "short",
     srcs = ["toy_rep_standard.py"],
     args = [
         # "--vmodule=toy_rep_standard=1",
@@ -119,6 +123,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "toy_rep_standard_univalent_test",
+    timeout = "short",
     srcs = ["toy_rep_standard_univalent.py"],
     args = [
         # "--vmodule=toy_rep_standard_univalent=1",
@@ -140,6 +145,7 @@ tpu_py_strict_test(
 
 tpu_py_strict_test(
     name = "toy_rep_ragged_test",
+    timeout = "short",
     srcs = ["toy_rep_ragged.py"],
     args = [
         # "--vmodule=toy_rep_ragged=1",

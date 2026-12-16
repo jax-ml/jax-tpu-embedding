@@ -22,6 +22,7 @@ package(
 
 tpu_py_strict_test(
     name = "toy_model_sharded_test",
+    timeout = "short",
     srcs = ["toy_model_sharded.py"],
     args = [
         # "--vmodule=toy_model_sharded=1",

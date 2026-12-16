@@ -52,6 +52,7 @@ py_binary(
 
 py_test(
     name = "serving_bench_test",
+    timeout = "short",
     srcs = ["serving_bench_test.py"],
     type_checking = True,
     deps = [
