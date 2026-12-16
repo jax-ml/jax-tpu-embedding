@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_strict_test")
+load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_test")
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 load("//third_party/bazel/python:pytype.bzl", "py_test")
 
@@ -20,7 +20,7 @@ package(
     default_visibility = ["//jax_tpu_embedding/spax:__subpackages__"],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "dynamic_slice_csr_test",
     timeout = "short",
     srcs = ["dynamic_slice_csr_test.py"],
@@ -34,7 +34,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_gather_scatter_tpu_embedding_test",
     timeout = "short",
     srcs = ["sc_gather_scatter_tpu_embedding_test.py"],
@@ -49,7 +49,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_gather_test",
     timeout = "short",
     srcs = ["sc_gather_test.py"],
@@ -62,7 +62,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_bincount_test",
     timeout = "short",
     srcs = ["sc_bincount_test.py"],
@@ -76,7 +76,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_sparse_gather_test",
     timeout = "short",
     srcs = ["sc_sparse_gather_test.py"],
@@ -90,7 +90,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_scatter_test",
     timeout = "short",
     srcs = ["sc_scatter_test.py"],
@@ -104,7 +104,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_all_to_all_test",
     timeout = "short",
     srcs = ["sc_all_to_all_test.py"],
@@ -119,7 +119,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_map_row_test",
     timeout = "short",
     srcs = ["sparse_map_row_test.py"],
@@ -132,7 +132,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_iota_test",
     timeout = "short",
     srcs = ["sparse_iota_test.py"],
@@ -161,7 +161,7 @@ py_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_coo_to_csr_test",
     timeout = "short",
     srcs = ["sc_coo_to_csr_test.py"],
@@ -174,7 +174,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_sort_lexicographic_test",
     timeout = "short",
     srcs = ["sc_sort_lexicographic_test.py"],

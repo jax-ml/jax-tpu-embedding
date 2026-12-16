@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_strict_test")
+load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_test")
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 load("//third_party/bazel/python:pytype.bzl", "py_binary")
 
@@ -20,7 +20,7 @@ package(
     default_visibility = ["//jax_tpu_embedding/spax:__subpackages__"],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "toy_model_test",
     timeout = "short",
     srcs = ["toy_model.py"],
@@ -39,7 +39,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "toy_model_autograd_test",
     timeout = "short",
     srcs = ["toy_model_autograd.py"],
@@ -58,7 +58,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "toy_model_manualgrad_test",
     timeout = "short",
     srcs = ["toy_model_manualgrad.py"],
@@ -77,7 +77,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "toy_autograd_table_stacked_test",
     srcs = ["toy_autograd_table_stacked.py"],
     args = [
@@ -99,7 +99,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "toy_rep_standard_test",
     timeout = "short",
     srcs = ["toy_rep_standard.py"],
@@ -121,7 +121,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "toy_rep_standard_univalent_test",
     timeout = "short",
     srcs = ["toy_rep_standard_univalent.py"],
@@ -143,7 +143,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "toy_rep_ragged_test",
     timeout = "short",
     srcs = ["toy_rep_ragged.py"],

@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_strict_test")
+load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_test")
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 
 package(
@@ -19,7 +19,7 @@ package(
     default_visibility = ["//jax_tpu_embedding/spax:__subpackages__"],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sc_pallas_lookup_test",
     timeout = "short",
     srcs = ["sc_pallas_lookup_test.py"],

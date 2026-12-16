@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_strict_test")
+load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_test")
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 load("//third_party/bazel/python:pytype.bzl", "py_test")
 
@@ -32,7 +32,7 @@ py_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "jax_sc_shakespeare_tests",
     srcs = ["jax_sc_shakespeare_tests.py"],
     deps = [
@@ -52,7 +52,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "jax_spmd_tc_with_sc_tests",
     timeout = "short",
     srcs = ["jax_spmd_tc_with_sc_tests.py"],

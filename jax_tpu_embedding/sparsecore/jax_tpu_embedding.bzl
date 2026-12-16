@@ -23,13 +23,11 @@ CORE_USERS = [
     "//jax_tpu_embedding/sparsecore:__subpackages__",
 ]
 
-def tpu_py_strict_test(
+def tpu_py_test(
         name,
         tags = None,
         deps = None,
         args = [],
-        pytype_deps = [],
-        pytype_srcs = [],
         **kwargs):
     """Generates unit test for TPU.
 
@@ -38,8 +36,6 @@ def tpu_py_strict_test(
         tags: BUILD tags to apply to tests.
         deps: Dependencies of the test.
         args: Arguments to apply to tests.
-        pytype_deps: Pytype dependencies (bypassed in OSS).
-        pytype_srcs: Pytype sources (bypassed in OSS).
         **kwargs: Additional named arguments to apply to tests.
 
     """
@@ -56,7 +52,6 @@ def tpu_py_strict_test(
         "requires-tpu",
     ] + tags
 
-    _ = (pytype_deps, pytype_srcs)  # @unused
     py_test(
         name = name,
         tags = tags,

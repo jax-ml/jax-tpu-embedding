@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_strict_test")
+load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_test")
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 load("//third_party/bazel/python:pytype.bzl", "py_test")
 
@@ -20,7 +20,7 @@ package(
     default_visibility = ["//visibility:private"],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_csr_test",
     srcs = [
         "sparse_dense_matmul_csr_test.py",
@@ -40,7 +40,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "local_sparse_dense_matmul_test",
     timeout = "short",
     srcs = ["local_sparse_dense_matmul_test.py"],
@@ -58,7 +58,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_csr_minibatching_test",
     timeout = "short",
     srcs = [
@@ -101,7 +101,7 @@ py_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_sgd_minibatching_test",
     srcs = [
         "sparse_dense_matmul_grad_with_sgd_minibatching_test.py",
@@ -120,7 +120,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_adagrad_minibatching_test",
     timeout = "short",
     srcs = [
@@ -139,7 +139,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_adagrad_momentum_test",
     srcs = [
         "sparse_dense_matmul_grad_with_adagrad_momentum_test.py",
@@ -157,7 +157,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_sgd_test",
     timeout = "short",
     srcs = [
@@ -177,7 +177,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_optimizer_grad_test",
     srcs = [
         "sparse_dense_matmul_optimizer_grad_test.py",
@@ -195,7 +195,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_adagrad_test",
     srcs = [
         "sparse_dense_matmul_grad_with_adagrad_test.py",
@@ -213,7 +213,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_adam_test",
     srcs = ["sparse_dense_matmul_grad_with_adam_test.py"],
     deps = [
@@ -229,7 +229,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_ftrl_test",
     srcs = ["sparse_dense_matmul_grad_with_ftrl_test.py"],
     deps = [
@@ -245,7 +245,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_laprop_test",
     srcs = ["sparse_dense_matmul_grad_with_laprop_test.py"],
     deps = [
@@ -261,7 +261,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_dense_matmul_grad_with_f2a_test",
     srcs = ["sparse_dense_matmul_grad_with_f2a_test.py"],
     deps = [

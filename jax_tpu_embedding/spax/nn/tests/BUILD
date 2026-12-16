@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_strict_test")
+load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "tpu_py_test")
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 load("//third_party/bazel/python:pytype.bzl", "py_test")
 
@@ -150,7 +150,7 @@ py_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "serving_tpu_test",
     srcs = ["serving_tpu_test.py"],
     shard_count = 4,
@@ -180,7 +180,7 @@ py_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "pallas_serving_tpu_test",
     timeout = "short",
     srcs = ["pallas_serving_tpu_test.py"],
@@ -226,7 +226,7 @@ py_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sharded_embedding_test",
     srcs = ["sharded_embedding_test.py"],
     deps = [
@@ -242,7 +242,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "sparse_map_embedding_test",
     timeout = "long",
     srcs = ["sparse_map_embedding_test.py"],
@@ -263,7 +263,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "quantization_tpu_test",
     srcs = ["quantization_tpu_test.py"],
     deps = [

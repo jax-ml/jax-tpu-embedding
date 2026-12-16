@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "CORE_USERS", "EXTERNAL_USERS", "tpu_py_strict_test")
+load("//jax_tpu_embedding/sparsecore:jax_tpu_embedding.bzl", "CORE_USERS", "EXTERNAL_USERS", "tpu_py_test")
 load("//third_party/bazel/python:pypi.bzl", "pypi_requirement")
 load("//third_party/bazel/python:pytype.bzl", "py_binary", "py_library", "py_test")
 
@@ -171,7 +171,7 @@ py_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "embedding_test",
     timeout = "short",
     srcs = [
@@ -193,7 +193,7 @@ tpu_py_strict_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "table_stacking_test",
     srcs = [
         "table_stacking_test.py",
@@ -250,7 +250,7 @@ py_test(
     ],
 )
 
-tpu_py_strict_test(
+tpu_py_test(
     name = "minibatching_test",
     timeout = "short",
     srcs = ["minibatching_test.py"],
