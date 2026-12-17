@@ -2334,6 +2334,156 @@ class PybindInt64LargeVocabTest(parameterized.TestCase):
       )
 
 
+def _with_layout(array: np.ndarray, layout: str) -> np.ndarray:
+  """Returns an array equal to `array` that is stored with the given layout."""
+  match layout:
+    case "fortran_order":
+      return np.asfortranarray(array)
+    case "column_strided":
+      padded = np.zeros((array.shape[0], 2 * array.shape[1]), array.dtype)
+      padded[:, ::2] = array
+      return padded[:, ::2]
+    case "row_strided":
+      padded = np.zeros((2 * array.shape[0], array.shape[1]), array.dtype)
+      padded[::2] = array
+      return padded[::2]
+    case "column_prefix":
+      padded = np.zeros((array.shape[0], array.shape[1] + 2), array.dtype)
+      padded[:, : array.shape[1]] = array
+      return padded[:, : array.shape[1]]
+    case "columns_reversed":
+      return np.ascontiguousarray(array[:, ::-1])[:, ::-1]
+    case _:
+      raise ValueError(f"Unknown layout: {layout}")
+
+
+class PybindDenseInputLayoutTest(parameterized.TestCase):
+  _UNSUPPORTED_LAYOUTS = (
+      "fortran_order",
+      "column_strided",
+      "columns_reversed",
+  )
+  _SUPPORTED_LAYOUTS = (
+      "row_strided",
+      "column_prefix",
+  )
+
+  def _preprocess(
+      self, features: np.ndarray, weights: np.ndarray | None
+  ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    row_pointers, embedding_ids, sample_ids, gains, *_ = (
+        pybind_input_preprocessing.preprocess_sparse_dense_matmul_input(
+            [features],
+            None if weights is None else [weights],
+            [_make_single_feature_spec(vocab_size=64)],
+            local_device_count=1,
+            global_device_count=1,
+            num_sc_per_device=4,
+            sc_simd_width=8,
+            hbm_word_size_in_4b=8,
+            sharding_strategy=ShardingStrategy.MOD,
+            has_leading_dimension=False,
+            allow_id_dropping=False,
+        )
+    )
+    return (
+        row_pointers["large_table"],
+        embedding_ids["large_table"],
+        sample_ids["large_table"],
+        gains["large_table"],
+    )
+
+  def _assert_same_output(
+      self,
+      actual: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+      expected: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+  ) -> None:
+    row_pointers, embedding_ids, sample_ids, gains = actual
+    expected_row_pointers, expected_ids, expected_sample_ids, expected_gains = (
+        expected
+    )
+    np.testing.assert_array_equal(row_pointers, expected_row_pointers)
+    test_utils.assert_equal_coo_buffer(
+        1, 4, expected_row_pointers, embedding_ids, expected_ids
+    )
+    test_utils.assert_equal_coo_buffer(
+        1, 4, expected_row_pointers, sample_ids, expected_sample_ids
+    )
+    test_utils.assert_equal_coo_buffer(
+        1, 4, expected_row_pointers, gains, expected_gains
+    )
+
+  @parameterized.product(
+      layout=_UNSUPPORTED_LAYOUTS,
+      dtype=(np.int16, np.int32, np.int64),
+  )
+  def test_non_contiguous_feature_rows_raise_value_error(
+      self, layout: str, dtype: type[np.integer]
+  ):
+    features = np.array([[5, 18], [23, 40], [9, 20], [31, 3]], dtype=dtype)
+
+    with self.assertRaisesRegex(ValueError, "contiguous rows"):
+      self._preprocess(_with_layout(features, layout), None)
+
+  @parameterized.product(
+      layout=_UNSUPPORTED_LAYOUTS,
+      dtype=(np.float32, np.float64),
+  )
+  def test_non_contiguous_weight_rows_raise_value_error(
+      self, layout: str, dtype: type[np.floating]
+  ):
+    features = np.array([[5, 18], [23, 40], [9, 20], [31, 3]], dtype=np.int32)
+    weights = np.array(
+        [[1.0, 2.5], [1.5, 3.5], [3.0, 4.0], [0.5, 2.0]], dtype=dtype
+    )
+
+    with self.assertRaisesRegex(ValueError, "contiguous rows"):
+      self._preprocess(features, _with_layout(weights, layout))
+
+  @parameterized.product(
+      layout=_SUPPORTED_LAYOUTS,
+      dtype=(np.int16, np.int32, np.int64),
+  )
+  def test_contiguous_row_feature_slice_matches_c_order(
+      self, layout: str, dtype: type[np.integer]
+  ):
+    features = np.array([[5, 18], [23, 40], [9, 20], [31, 3]], dtype=dtype)
+
+    expected = self._preprocess(features, None)
+    actual = self._preprocess(_with_layout(features, layout), None)
+
+    self._assert_same_output(actual, expected)
+
+  @parameterized.product(
+      layout=_SUPPORTED_LAYOUTS,
+      dtype=(np.float32, np.float64),
+  )
+  def test_contiguous_row_weight_slice_matches_c_order(
+      self, layout: str, dtype: type[np.floating]
+  ):
+    features = np.array([[5, 18], [23, 40], [9, 20], [31, 3]], dtype=np.int32)
+    weights = np.array(
+        [[1.0, 2.5], [1.5, 3.5], [3.0, 4.0], [0.5, 2.0]], dtype=dtype
+    )
+
+    expected = self._preprocess(features, weights)
+    actual = self._preprocess(features, _with_layout(weights, layout))
+
+    self._assert_same_output(actual, expected)
+
+  def test_single_column_strided_input_is_accepted(self):
+    features = np.array([[5], [23], [9], [31]], dtype=np.int32)
+    weights = np.array([[1.0], [1.5], [3.0], [0.5]], dtype=np.float32)
+
+    expected = self._preprocess(features, weights)
+    actual = self._preprocess(
+        _with_layout(features, "column_strided"),
+        _with_layout(weights, "column_strided"),
+    )
+
+    self._assert_same_output(actual, expected)
+
+
 class PybindFreeThreadingTest(parameterized.TestCase):
 
   @parameterized.named_parameters(

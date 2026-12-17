@@ -26,11 +26,16 @@
 #include "pybind11/gil.h"  // from @pybind11
 #include "pybind11/numpy.h"  // from @pybind11
 #include "pybind11/pybind11.h"  // from @pybind11
+#include "pybind11/pytypes.h"  // from @pybind11
 
 namespace jax_sc_embedding {
 
 namespace py = ::pybind11;
 
+// Input batch backed by 1D ragged (object) or 2D dense NumPy arrays.
+// Dense 2D feature and weight arrays must have contiguous rows (for example,
+// C-contiguous arrays or row-strided / column-prefix slices); otherwise
+// construction raises `ValueError`.
 class NumpySparseInputBatch : public AbstractInputBatch {
  public:
   NumpySparseInputBatch(const py::array& feature)
@@ -65,12 +70,15 @@ class NumpySparseInputBatch : public AbstractInputBatch {
       id_count_ = feature_.shape(0) * feature_.shape(1);
       is_int64_ = feature_.dtype().kind() == 'i' &&
                   feature_.itemsize() == sizeof(int64_t);
-      // Cast dense arrays upfront while holding the GIL/thread state so worker
-      // threads can read raw buffers without acquiring the GIL or touching
-      // pybind11 internals concurrently.
+      // Validate row contiguity before casting, then cast dense arrays upfront
+      // while holding the GIL/thread state so worker threads can read raw
+      // buffers without acquiring the GIL or touching pybind11 internals
+      // concurrently.
+      ValidateContiguousRows(feature_);
       feature_ = is_int64_ ? py::array(feature_.cast<py::array_t<int64_t>>())
                            : py::array(feature_.cast<py::array_t<int>>());
       if (weights_.has_value()) {
+        ValidateContiguousRows(*weights_);
         weights_ = weights_->cast<py::array_t<float>>();
       }
     }
@@ -101,6 +109,19 @@ class NumpySparseInputBatch : public AbstractInputBatch {
       ExtractedCooTensorsPerSparseCoreT<int64_t>& coo_tensors) override;
 
  private:
+  // Raises `ValueError` if a 2D dense array does not have contiguous rows,
+  // matching the row spans read by worker threads (e.g., rejects Fortran order,
+  // column-strided, or column-reversed views while allowing row-strided or
+  // column-prefix slices).
+  static void ValidateContiguousRows(const py::array& array) {
+    if (array.shape(1) > 1 && array.strides(1) != array.itemsize()) {
+      py::set_error(PyExc_ValueError,
+                    "Dense 2D numpy inputs must have contiguous rows (pass a "
+                    "C-contiguous array, e.g., via np.ascontiguousarray).");
+      throw py::error_already_set();
+    }
+  }
+
   template <typename ColIdT>
   void ExtractCooTensorsImpl(
       const ExtractCooTensorsOptions& options,

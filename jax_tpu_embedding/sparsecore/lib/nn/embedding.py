@@ -720,13 +720,14 @@ def preprocess_sparse_dense_matmul_input(
   Args:
     features: The input features for the current process. The features are
       expected to be Nested type (defined above). Concretely each leaf node
-      should be either a 2D int32 or int64 numpy array or a 1D list or numpy
-      array of 1D int32 or int64 numpy arrays with dtype object (in the ragged
-      tensor case). Global vocabulary sizes may exceed int32 as long as each
-      SparseCore shard's vocabulary size is less than `2**31`.
+      should be either a 2D int32 or int64 numpy array with contiguous rows
+      (e.g., C-contiguous) or a 1D list or numpy array of 1D int32 or int64
+      numpy arrays with dtype object (in the ragged tensor case). Global
+      vocabulary sizes may exceed int32 as long as each SparseCore shard's
+      vocabulary size is less than `2**31`.
     features_weights: The input feature weights. The structure must be identical
-      to the features. If None, uniform weights (1.0) are assumed for all
-      features.
+      to the features, and dense 2D weight arrays must also have contiguous
+      rows. If None, uniform weights (1.0) are assumed for all features.
     feature_specs: The feature specs. This needs to have the same structure as
       features and features_weights (e.g., if one of them is a mapping then all
       of them are).
