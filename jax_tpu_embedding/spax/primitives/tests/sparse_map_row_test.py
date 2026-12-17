@@ -15,7 +15,7 @@
 
 from absl.testing import absltest
 import jax
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 import numpy as np
@@ -73,7 +73,9 @@ class SparseMapRowTest(absltest.TestCase):
     """Helper to wrap jitting and XLA metadata for sparse_map_row."""
 
     @jax.jit
-    @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+    @xla_metadata.xla_metadata_call(
+        compute_type="tpu_embedding", inlineable="false"
+    )
     def test_func(c, *a):
       return sparse_map_row(map_fn, c, *a, **kwargs)
 

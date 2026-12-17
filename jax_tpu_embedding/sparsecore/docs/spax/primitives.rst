@@ -20,11 +20,13 @@ and :func:`sc_scatter`) for building custom SparseCore computations inside
 .. code-block:: python
 
    import jax
-   from jax.experimental.scheduling_groups import xla_metadata_call
+   from jax.experimental import xla_metadata
    from jax_tpu_embedding.spax import primitives
 
    @jax.jit
-   @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+   @xla_metadata.xla_metadata_call(
+       compute_type="tpu_embedding", inlineable="false"
+   )
    def custom_gather(table, indices):
      return primitives.sc_gather(table, indices)
 

@@ -17,7 +17,7 @@ from typing import Any, cast, override
 
 from absl.testing import absltest
 import jax
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.sparsecore.lib.nn import quantization_spec
 from jax_tpu_embedding.spax import nn
@@ -294,7 +294,7 @@ class CoreTest(absltest.TestCase):
 
       @override
       def wrap_forward(self, forward_fn):
-        return xla_metadata_call(
+        return xla_metadata.xla_metadata_call(
             forward_fn, compute_type="tpu_embedding", inlineable="false"
         )
 

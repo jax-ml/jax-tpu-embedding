@@ -20,7 +20,7 @@ from typing import override
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import optimizer
 from jax_tpu_embedding.spax.optimizer.base import FusedOptimizer
@@ -439,7 +439,9 @@ class OptimizerTest(parameterized.TestCase):
       opt = optimizer_cls(learning_rate=step_lr)
       s = opt.prepare_step(s)
 
-      @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+      @xla_metadata.xla_metadata_call(
+          compute_type="tpu_embedding", inlineable="false"
+      )
       def inner(p_, s_, idx_, g_):
         return opt.apply_sparse_update(p_, s_, idx_, g_)
 

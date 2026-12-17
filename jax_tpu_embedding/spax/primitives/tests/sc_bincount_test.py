@@ -18,13 +18,15 @@ from typing import override
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.spax.primitives.sc_bincount import sc_bincount
 import numpy as np
 
 
-@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+@xla_metadata.xla_metadata_call(
+    compute_type="tpu_embedding", inlineable="false"
+)
 def _sc_bincount(x):
   return sc_bincount(x, length=8)
 
@@ -33,7 +35,9 @@ def _sc_bincount_shard(x):
   return _sc_bincount(x[0])[None, :]
 
 
-@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+@xla_metadata.xla_metadata_call(
+    compute_type="tpu_embedding", inlineable="false"
+)
 def _sc_bincount_sorted(x):
   return sc_bincount(x, length=8, indices_are_sorted=True)
 
@@ -42,7 +46,9 @@ def _sc_bincount_sorted_shard(x):
   return _sc_bincount_sorted(x[0])[None, :]
 
 
-@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+@xla_metadata.xla_metadata_call(
+    compute_type="tpu_embedding", inlineable="false"
+)
 def _sc_bincount_with_weights(x, w):
   return sc_bincount(x, weights=w, length=8)
 

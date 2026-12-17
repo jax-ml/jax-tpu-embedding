@@ -15,7 +15,7 @@
 
 from absl.testing import absltest
 import jax
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 import numpy as np
@@ -28,7 +28,9 @@ _BUF_SIZE = 256
 
 
 @jax.jit
-@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+@xla_metadata.xla_metadata_call(
+    compute_type="tpu_embedding", inlineable="false"
+)
 def _run_coo_to_csr_on_sc(
     row_ids: jax.Array,
     local_ids: jax.Array,

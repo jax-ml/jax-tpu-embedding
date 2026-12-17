@@ -17,7 +17,7 @@ from absl.testing import absltest
 import jax
 from jax import lax
 from jax.experimental import layout
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 import numpy as np
@@ -61,7 +61,9 @@ class SCScatterTest(absltest.TestCase):
         scatter_dims_to_operand_dims=(0,),
     )
 
-    @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+    @xla_metadata.xla_metadata_call(
+        compute_type="tpu_embedding", inlineable="false"
+    )
     def sc_scatter(operand, indices, updates):
       return sc_scatter_p.bind(
           operand,
@@ -134,7 +136,9 @@ class SCScatterTest(absltest.TestCase):
         scatter_dims_to_operand_dims=(0,),
     )
 
-    @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+    @xla_metadata.xla_metadata_call(
+        compute_type="tpu_embedding", inlineable="false"
+    )
     def sc_scatter(operand, indices, updates):
       return sc_scatter_p.bind(
           operand,

@@ -19,7 +19,7 @@ from typing import NoReturn, override
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.sparsecore.lib.nn import quantization_spec
 from jax_tpu_embedding.spax.nn import quantization
@@ -294,7 +294,7 @@ class QuantizationTest(parameterized.TestCase):
   ):
     @jax.jit
     def quantized_fn(vectors):
-      return xla_metadata_call(
+      return xla_metadata.xla_metadata_call(
           functools.partial(quantization.simulate, cfg),
           compute_type="tpu_embedding",
           inlineable="false",

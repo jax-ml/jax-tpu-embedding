@@ -16,7 +16,7 @@
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 import numpy as np
@@ -86,7 +86,9 @@ class SparseIotaTest(parameterized.TestCase):
   ):
 
     @jax.jit
-    @xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+    @xla_metadata.xla_metadata_call(
+        compute_type="tpu_embedding", inlineable="false"
+    )
     def test_func(ptrs):
       return sparse_iota(
           ptrs,

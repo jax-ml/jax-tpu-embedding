@@ -16,14 +16,16 @@
 from absl.testing import absltest
 import jax
 from jax.experimental import layout
-from jax.experimental.scheduling_groups import xla_metadata_call
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 
 sc_gather_p = primitives.sc_gather_p
 
 
-@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")
+@xla_metadata.xla_metadata_call(
+    compute_type="tpu_embedding", inlineable="false"
+)
 def sc_gather(operand, indices):
   return sc_gather_p.bind(
       operand,

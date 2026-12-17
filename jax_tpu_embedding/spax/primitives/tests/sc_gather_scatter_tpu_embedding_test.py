@@ -16,7 +16,7 @@
 from absl.testing import absltest
 import jax
 from jax.experimental import layout
-from jax.experimental import scheduling_groups
+from jax.experimental import xla_metadata
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 from jax_tpu_embedding.spax import testing
@@ -52,7 +52,7 @@ class SCGatherScatterTest(absltest.TestCase):
       rows = jax.lax.gather(table, gather_ids, gather_dnums, slice_sizes)
       return jax.lax.scatter_add(buffer, scatter_ids, rows, scatter_dnums)
 
-    @scheduling_groups.xla_metadata_call(
+    @xla_metadata.xla_metadata_call(
         compute_type="tpu_embedding", inlineable="false"
     )
     def do_gather_scatter(table, gather_ids, buffer, scatter_ids):
@@ -130,7 +130,7 @@ class SCGatherScatterTest(absltest.TestCase):
     batch_size = 256
 
     @jax.custom_vjp
-    @scheduling_groups.xla_metadata_call(
+    @xla_metadata.xla_metadata_call(
         compute_type="tpu_embedding", inlineable="false"
     )
     def forward_sc(table, gather_ids, scatter_ids, buffer):
@@ -163,7 +163,7 @@ class SCGatherScatterTest(absltest.TestCase):
       grad_table = jnp.zeros(table_shape)
       return grad_table.at[gather_ids].add(grad_rows)
 
-    @scheduling_groups.xla_metadata_call(
+    @xla_metadata.xla_metadata_call(
         compute_type="tpu_embedding", inlineable="false"
     )
     def do_backward_autograd_sc(
