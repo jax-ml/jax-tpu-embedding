@@ -194,8 +194,6 @@ def _sparse_map_row_lowering(
       },
   }
 
-  computation_name = f"sparse_map_row_wrapper_{id(jaxpr)}"
-
   # Types for mapped function lowering.
   const_types = [
       mlir.aval_to_ir_type(ctx.module_context, c.aval) for c in jaxpr.constvars
@@ -226,9 +224,10 @@ def _sparse_map_row_lowering(
       mlir.aval_to_ir_type(ctx.module_context, a) for a in jaxpr.out_avals
   ]
 
-  # Create the wrapper function.
+  # Create the wrapper function and register it in the module symbol table for
+  # deterministic, collision-free naming.
   wrapper_func = func_dialect.FuncOp(
-      computation_name,
+      "sparse_map_row_wrapper",
       (
           wrapper_input_types,
           [ir.TupleType.get_tuple(output_types)],
@@ -236,6 +235,9 @@ def _sparse_map_row_lowering(
       ip=ctx.module_context.ip,
       visibility="private",
   )
+  computation_name = ir.StringAttr(
+      ctx.module_context.symbol_table.insert(wrapper_func)
+  ).value
 
   entry_block = wrapper_func.add_entry_block()
   with ir.InsertionPoint(entry_block):

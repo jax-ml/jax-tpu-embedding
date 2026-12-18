@@ -67,6 +67,28 @@ def _reduce_duplicates_row(unused_row_idx, unused_nnz, local_ids):
   return (unique_ids,)
 
 
+def _add_offset_row(unused_row_idx, unused_nnz, cols, row_vals, offset):
+  return cols, row_vals + offset
+
+
+def _scale_values_row(unused_row_idx, unused_nnz, cols, row_vals, factor):
+  return cols, row_vals * factor
+
+
+@xla_metadata.xla_metadata_call(
+    compute_type="tpu_embedding", inlineable="false"
+)
+def _two_sparse_map_rows(csr_row_ptrs, csr_indices, csr_values, scalar):
+  step1_row_ptrs, step1_indices, step1_values = sparse_map_row(
+      _add_offset_row, (csr_row_ptrs, csr_indices, csr_values), scalar
+  )
+  return sparse_map_row(
+      _scale_values_row,
+      (step1_row_ptrs, step1_indices, step1_values),
+      scalar,
+  )
+
+
 class SparseMapRowTest(absltest.TestCase):
 
   def _run_sparse_map_row(self, map_fn, csrs, *args, **kwargs):
@@ -508,6 +530,84 @@ class SparseMapRowTest(absltest.TestCase):
         res_weighted_vectors,
         expected_weighted_vectors,
         atol=1e-5,
+    )
+
+  def test_sparse_map_row_deterministic_wrapper_symbols(self):
+    row_ptrs, indices, values = self._get_dummy_padded_csr(dtype=jnp.int32)
+    scalar = jnp.array(5, dtype=jnp.int32)
+
+    jitted_first = jax.jit(_two_sparse_map_rows)
+    jitted_second = jax.jit(_two_sparse_map_rows)
+    mlir_first = jitted_first.lower(row_ptrs, indices, values, scalar).as_text(
+        "stablehlo"
+    )
+    mlir_second = jitted_second.lower(
+        row_ptrs, indices, values, scalar
+    ).as_text("stablehlo")
+    self.assertEqual(mlir_first, mlir_second)
+    self.assertIn("func.func private @sparse_map_row_wrapper(", mlir_first)
+    self.assertIn("func.func private @sparse_map_row_wrapper_0(", mlir_first)
+    self.assertIn("called_computations = [@sparse_map_row_wrapper]", mlir_first)
+    self.assertIn(
+        "called_computations = [@sparse_map_row_wrapper_0]", mlir_first
+    )
+
+    res_row_ptrs, res_indices, res_values = jitted_first(
+        row_ptrs, indices, values, scalar
+    )
+    np.testing.assert_array_equal(res_row_ptrs, row_ptrs)
+    np.testing.assert_array_equal(res_indices, indices)
+    np.testing.assert_array_equal(res_values, (values + scalar) * scalar)
+
+  def test_sparse_map_row_reused_jaxpr_avoids_symbol_collision(self):
+    row_ptrs, indices, values = self._get_dummy_padded_csr(dtype=jnp.int32)
+    closed_jaxpr = jax.make_jaxpr(
+        lambda unused_row_idx, unused_nnz, cols, row_vals: (cols, row_vals + 1)
+    )(
+        jax.ShapeDtypeStruct((), jnp.int32),
+        jax.ShapeDtypeStruct((), jnp.int32),
+        jax.ShapeDtypeStruct(indices.shape, indices.dtype),
+        jax.ShapeDtypeStruct(values.shape, values.dtype),
+    )
+
+    @jax.jit
+    @xla_metadata.xla_metadata_call(
+        compute_type="tpu_embedding", inlineable="false"
+    )
+    def run_reused_jaxpr(csr_row_ptrs, csr_indices, csr_values):
+      step1_row_ptrs, step1_indices, step1_values = (
+          primitives.sparse_map_row_p.bind(
+              csr_row_ptrs,
+              csr_indices,
+              csr_values,
+              jaxpr=closed_jaxpr,
+              num_consts=0,
+              csr_lengths=(3,),
+              max_non_zeroes_per_row=None,
+              output_format="csr",
+              pad_value=_PAD_VALUE,
+          )
+      )
+      return primitives.sparse_map_row_p.bind(
+          step1_row_ptrs,
+          step1_indices,
+          step1_values,
+          jaxpr=closed_jaxpr,
+          num_consts=0,
+          csr_lengths=(3,),
+          max_non_zeroes_per_row=None,
+          output_format="csr",
+          pad_value=-1,
+      )
+
+    mlir_text = run_reused_jaxpr.lower(row_ptrs, indices, values).as_text(
+        "stablehlo"
+    )
+    self.assertIn("func.func private @sparse_map_row_wrapper(", mlir_text)
+    self.assertIn("func.func private @sparse_map_row_wrapper_0(", mlir_text)
+    self.assertIn("called_computations = [@sparse_map_row_wrapper]", mlir_text)
+    self.assertIn(
+        "called_computations = [@sparse_map_row_wrapper_0]", mlir_text
     )
 
 
