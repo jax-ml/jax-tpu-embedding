@@ -86,20 +86,23 @@ def run_process(cmd: Sequence[str]):
   return process
 
 
-def run_build(output_dir: str) -> tuple[str, str]:
+def run_build(output_dir: str) -> str:
   """Builds the wheel using the python `build` package.
+
+  Only a wheel is built. A source distribution made from the runfiles tree would
+  hold the extension modules compiled for the current interpreter instead of
+  their sources.
 
   Args:
     output_dir: wheel output directory.
 
   Returns:
-    Generated filenames for binary and source distributions, respectively.
+    Filename of the generated wheel.
 
   Raises:
-    subprocess.CalledProcessError: if the command fails.
-    RuntimeError: if we fail to parse the output of the build command.
+    RuntimeError: if the build fails or its output cannot be parsed.
   """
-  logging.info('Building wheels in %s', output_dir)
+  logging.info('Building wheel in %s', output_dir)
   runfiles_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
   logging.info('Runfiles root: %s', runfiles_root)
   process = run_process(
@@ -107,6 +110,7 @@ def run_build(output_dir: str) -> tuple[str, str]:
           sys.executable,
           '-m',
           'build',
+          '--wheel',
           '--no-isolation',
           '--outdir',
           output_dir,
@@ -117,15 +121,11 @@ def run_build(output_dir: str) -> tuple[str, str]:
   logging.debug('Build output:\n%s', stdout)
 
   # Extract wheel information.
-  build_info = re.search(
-      r'Successfully built (?P<sdist>[^\s]+) and (?P<bdist>[^\s]+)', stdout
-  )
+  build_info = re.search(r'Successfully built (?P<bdist>\S+\.whl)', stdout)
   if not build_info:
-    raise RuntimeError('Unable to find sdist and bdist in build output.')
+    raise RuntimeError('Unable to find the wheel in the build output.')
 
-  bdist = build_info['bdist']
-  sdist = build_info['sdist']
-  return bdist, sdist
+  return build_info['bdist']
 
 
 def run_auditwheel_show(bdist_path: str) -> str:
@@ -277,7 +277,7 @@ def main(argv: Sequence[str]) -> None:
   logging.info('Platform: %s, %s', platform.system(), platform.machine())
 
   # Build wheel.
-  bdist, _ = run_build(output_dir)
+  bdist = run_build(output_dir)
   wheel_info = _extract_wheel_info(bdist)
 
   # Run auditwheel to check and repair compatibility.
