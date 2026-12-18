@@ -47,7 +47,8 @@ def sc_scatter(
     indices: The indices where updates are applied.
     updates: The updates to apply.
     mode: Scatter reduction mode: ``"add"`` (default) adds updates to existing
-      values; ``"overwrite"`` replaces existing values with updates.
+      values; ``"overwrite"`` replaces existing values with updates. Autodiff
+      with ``"overwrite"`` requires ``unique_indices=True``.
     indices_are_sorted: Whether indices are sorted.
     unique_indices: Whether indices are known to be unique (e.g. univalent
       scatter-overwrite), letting the compiler skip conflict handling.
@@ -211,26 +212,53 @@ mlir.register_lowering(
 )
 
 
-def _sc_scatter_jvp(primals, tangents, **params):
+def _sc_scatter_jvp(
+    primals,
+    tangents,
+    *,
+    mode: str = "add",
+    indices_are_sorted: bool = False,
+    unique_indices: bool = False,
+    pad_value: int | None = None,
+):
   """JVP rule for sc_scatter."""
   operand, indices, updates = primals
   g_operand, g_indices, g_updates = tangents
   del g_indices
 
-  primal_out = sc_scatter(operand, indices, updates, **params)
+  primal_out = sc_scatter(
+      operand,
+      indices,
+      updates,
+      mode=mode,
+      indices_are_sorted=indices_are_sorted,
+      unique_indices=unique_indices,
+      pad_value=pad_value,
+  )
 
   if isinstance(g_operand, ad.Zero) and isinstance(g_updates, ad.Zero):
     return primal_out, ad.Zero(primal_out.aval)
 
-  if isinstance(g_operand, ad.Zero):
-    g_operand_val = jnp.zeros(operand.shape, dtype=operand.dtype)
-  else:
-    g_operand_val = g_operand
+  if mode == "overwrite" and not unique_indices:
+    raise NotImplementedError(
+        "Autodiff for sc_scatter with mode='overwrite' requires"
+        " unique_indices=True."
+    )
 
-  if isinstance(g_updates, ad.Zero):
-    return primal_out, g_operand_val
+  if mode == "add" and isinstance(g_updates, ad.Zero):
+    return primal_out, g_operand
 
-  tangent_out = sc_scatter(g_operand_val, indices, g_updates, **params)
+  g_operand_val = ad.instantiate_zeros(g_operand)
+  g_updates_val = ad.instantiate_zeros(g_updates)
+  tangent_out = sc_scatter(
+      g_operand_val,
+      indices,
+      g_updates_val,
+      mode=mode,
+      indices_are_sorted=indices_are_sorted,
+      unique_indices=unique_indices,
+      pad_value=pad_value,
+  )
   return primal_out, tangent_out
 
 
@@ -238,21 +266,59 @@ ad.primitive_jvps[sc_scatter_p] = _sc_scatter_jvp
 
 
 def _sc_scatter_transpose_rule(
-    t, operand, indices, updates, *, pad_value=None, **unused_kwargs
+    t,
+    operand,
+    indices,
+    updates,
+    *,
+    mode: str = "add",
+    indices_are_sorted: bool = False,
+    unique_indices: bool = False,
+    pad_value: int | None = None,
 ):
   """Transpose rule for sc_scatter."""
   assert not ad.is_undefined_primal(indices)
 
-  operand_aval = operand.aval
-  updates_aval = updates.aval
+  if mode == "overwrite" and not unique_indices:
+    raise NotImplementedError(
+        "Transpose for sc_scatter with mode='overwrite' requires"
+        " unique_indices=True."
+    )
 
   if isinstance(t, ad.Zero):
-    operand_t = ad.Zero(operand_aval)
-    updates_t = ad.Zero(updates_aval)
-  else:
-    operand_t = t
-    updates_t = sc_gather(t, indices, pad_value=pad_value)
+    operand_t = (
+        ad.Zero(operand.aval) if ad.is_undefined_primal(operand) else None
+    )
+    updates_t = (
+        ad.Zero(updates.aval) if ad.is_undefined_primal(updates) else None
+    )
+    return [operand_t, None, updates_t]
 
+  operand_t = None
+  if ad.is_undefined_primal(operand):
+    if mode == "overwrite":
+      updates_shape = (
+          updates.aval.shape
+          if ad.is_undefined_primal(updates)
+          else updates.shape
+      )
+      operand_t = sc_scatter(
+          t,
+          indices,
+          jnp.zeros(updates_shape, dtype=t.dtype),
+          mode="overwrite",
+          indices_are_sorted=indices_are_sorted,
+          unique_indices=True,
+          pad_value=pad_value,
+      )
+    else:
+      operand_t = t
+
+  updates_t = (
+      sc_gather(t, indices, pad_value=pad_value)
+      if ad.is_undefined_primal(updates)
+      else None
+  )
   return [operand_t, None, updates_t]
 
 
