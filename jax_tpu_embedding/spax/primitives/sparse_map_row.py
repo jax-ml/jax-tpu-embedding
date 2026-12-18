@@ -16,7 +16,7 @@
 from collections.abc import Callable, Sequence
 import functools
 import json
-from typing import Any, Literal
+from typing import Literal, TypeAlias
 
 import jax
 from jax import core
@@ -35,14 +35,19 @@ sparse_map_row_p = jex.core.Primitive("sparse_map_row")
 sparse_map_row_p.multiple_results = True
 
 
+RowMapOutput: TypeAlias = jax.Array | Sequence[jax.Array]
+CsrMatrix: TypeAlias = tuple[jax.Array, ...]
+CsrInputs: TypeAlias = CsrMatrix | Sequence[CsrMatrix]
+
+
 def sparse_map_row(
-    f: Callable[..., Any],
-    csrs: tuple[Any, ...] | Sequence[tuple[Any, ...]],
-    *dense_args: Any,
+    f: Callable[..., RowMapOutput],
+    csrs: CsrInputs,
+    *dense_args: jax.typing.ArrayLike,
     max_non_zeroes_per_row: int | None = None,
     output_format: Literal["csr", "ell"] = "csr",
     pad_value: int = _INT32_MAX,
-) -> Any:
+) -> Sequence[jax.Array]:
   """Applies a generic custom function to each row of a sparse matrix in CSR format.
 
   Args:

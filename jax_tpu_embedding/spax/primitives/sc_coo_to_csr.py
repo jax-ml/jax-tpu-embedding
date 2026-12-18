@@ -15,7 +15,7 @@
 
 import functools
 import json
-from typing import Any
+from typing import NoReturn
 
 import jax
 from jax import core
@@ -263,14 +263,14 @@ def _sc_coo_to_csr_lowering(
   ]
 
 
-def _unsupported_autodiff(*args: Any, **kwargs: Any) -> Any:
+def _unsupported_autodiff(*args: object, **kwargs: object) -> NoReturn:
   del args, kwargs
   raise NotImplementedError(
       "Autodiff is not supported for SparseCore CooToCsr."
   )
 
 
-def _unsupported_batching(*args: Any, **kwargs: Any) -> Any:
+def _unsupported_batching(*args: object, **kwargs: object) -> NoReturn:
   del args, kwargs
   raise NotImplementedError("vmap is not supported for SparseCore CooToCsr.")
 
