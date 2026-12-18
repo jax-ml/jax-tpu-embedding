@@ -1,0 +1,4 @@
+# Scoped to free-threaded builds until google-crc32c and grpcio publish cp314t
+# wheels on PyPI (orbax-checkpoint 0.12.9+ pulls in etils[epath-gcs] -> gcsfs
+# -> google-cloud-storage / google-cloud-storage-control).
+orbax-checkpoint < 0.12.9

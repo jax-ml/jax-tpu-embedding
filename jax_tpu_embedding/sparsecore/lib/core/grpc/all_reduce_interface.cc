@@ -26,9 +26,9 @@
 #include "absl/strings/str_join.h"  // from @com_google_absl
 #include "absl/time/clock.h"  // from @com_google_absl
 #include "absl/time/time.h"  // from @com_google_absl
-#include "include/grpcpp/client_context.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/create_channel.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/support/status.h"  // from @com_github_grpc_grpc
+#include "include/grpcpp/client_context.h"  // from @grpc
+#include "include/grpcpp/create_channel.h"  // from @grpc
+#include "include/grpcpp/support/status.h"  // from @grpc
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce.grpc.pb.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce_service_impl.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/grpc_credentials.h"

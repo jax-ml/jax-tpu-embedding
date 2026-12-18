@@ -57,6 +57,12 @@ if [ -n "$JTE_BAZEL_OPTS" ]; then
   BAZEL_OPTS="$JTE_BAZEL_OPTS"
 fi
 
+# Enable Bazel's free-threaded Python config setting for -ft / t versions
+# (e.g., 3.14-ft).
+if [[ "${JTE_HERMETIC_PYTHON_VERSION}" == *-ft || "${JTE_HERMETIC_PYTHON_VERSION}" == *t ]]; then
+  BAZEL_OPTS="${BAZEL_OPTS} --@rules_python//python/config_settings:py_freethreaded=yes"
+fi
+
 bazel run //tools:build_wheel --verbose_failures \
   $BAZEL_OPTS \
   --repo_env=HERMETIC_PYTHON_VERSION="${JTE_HERMETIC_PYTHON_VERSION}" \

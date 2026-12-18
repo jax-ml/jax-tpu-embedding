@@ -21,6 +21,7 @@ load("@pypi//:requirements.bzl", "requirement")
 _PYPI_PACKAGE_MAP = {
     "absl": "absl_py",
     "google/protobuf": "protobuf",
+    "orbax/checkpoint": "orbax_checkpoint",
 }
 
 def pypi_requirement(dep):

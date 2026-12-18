@@ -37,6 +37,20 @@ TPU v5p+ hardware and have the appropriate `jax` and `jaxlib` TPU releases
 installed (see the
 [JAX installation guide](https://github.com/google/jax#installation)).*
 
+### Free-threaded Python (experimental)
+
+Support for free-threaded Python 3.14 (`cp314t` wheels) is currently
+**experimental**. Expect rough edges as the ecosystem matures. On a default
+install, `flax` currently pulls `orbax-checkpoint >= 0.12.9`, whose transitive
+`google-crc32c` and `grpcio` dependencies do not publish `cp314t` wheels yet and
+trigger source builds. Until they do, constrain `orbax-checkpoint` so all
+dependencies install from wheels without blocking unrelated source-only
+packages:
+
+```bash
+pip install jax-tpu-embedding 'orbax-checkpoint<0.12.9'
+```
+
 ## Documentation
 
 For detailed guides, specifications, and tutorials, see the

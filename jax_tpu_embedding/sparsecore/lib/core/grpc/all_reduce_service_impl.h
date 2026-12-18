@@ -25,8 +25,8 @@
 #include "absl/container/flat_hash_map.h"  // from @com_google_absl
 #include "absl/synchronization/mutex.h"  // from @com_google_absl
 #include "absl/types/span.h"  // from @com_google_absl
-#include "include/grpcpp/server_context.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/support/server_callback.h"  // from @com_github_grpc_grpc
+#include "include/grpcpp/server_context.h"  // from @grpc
+#include "include/grpcpp/support/server_callback.h"  // from @grpc
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce.grpc.pb.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce.pb.h" // from internal
 #include "xla/tsl/concurrency/async_value_ref.h"  // from @xla

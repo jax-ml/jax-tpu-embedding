@@ -34,3 +34,10 @@ exports_files([
     "README.md",
     "SECURITY.md",
 ])
+
+# Uses the public py_freethreaded flag (rules_python deprecates its
+# is_py_freethreaded alias).
+config_setting(
+    name = "is_py_freethreaded",
+    flag_values = {"@rules_python//python/config_settings:py_freethreaded": "yes"},
+)

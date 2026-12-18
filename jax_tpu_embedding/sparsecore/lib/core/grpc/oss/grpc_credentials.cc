@@ -27,15 +27,15 @@
 #include "absl/strings/str_cat.h"  // from @com_google_absl
 #include "absl/strings/str_join.h"  // from @com_google_absl
 #include "absl/strings/string_view.h"  // from @com_google_absl
-#include "include/grpc/grpc_security_constants.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/security/auth_context.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/security/credentials.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/security/server_credentials.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/security/tls_certificate_provider.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/security/tls_certificate_verifier.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/security/tls_credentials_options.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/support/status.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/support/string_ref.h"  // from @com_github_grpc_grpc
+#include "include/grpc/grpc_security_constants.h"  // from @grpc
+#include "include/grpcpp/security/auth_context.h"  // from @grpc
+#include "include/grpcpp/security/credentials.h"  // from @grpc
+#include "include/grpcpp/security/server_credentials.h"  // from @grpc
+#include "include/grpcpp/security/tls_certificate_provider.h"  // from @grpc
+#include "include/grpcpp/security/tls_certificate_verifier.h"  // from @grpc
+#include "include/grpcpp/security/tls_credentials_options.h"  // from @grpc
+#include "include/grpcpp/support/status.h"  // from @grpc
+#include "include/grpcpp/support/string_ref.h"  // from @grpc
 
 namespace jax_sc_embedding {
 namespace rpc {

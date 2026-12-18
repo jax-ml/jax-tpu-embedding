@@ -16,7 +16,7 @@ workspace(name = "jax_tpu_embedding")
 ###############################################################################
 ##  XLA Initialization
 ###############################################################################
-# This is adapted from JAX's WORKSPACE file.
+# This is adapted from XLA's WORKSPACE file.
 
 # The XLA commit is determined by external/xla/workspace.bzl.
 load("//third_party/xla:workspace.bzl", xla_repo = "repo")
@@ -29,18 +29,15 @@ xla_workspace4()
 load("@xla//:workspace3.bzl", "xla_workspace3")
 xla_workspace3()
 
+load("@bazel_features//:deps.bzl", "bazel_features_deps")
+
+bazel_features_deps()
+
+load("@rules_cc//cc:extensions.bzl", "compatibility_proxy_repo")
+
+compatibility_proxy_repo()
+
 # Initialize hermetic C++.
-load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-
-http_archive(
-    name = "rules_ml_toolchain",
-    sha256 = "1ae689a7681da56dc109ab0bfd9c2588b056bd494db65452dabfbb7068cebc30",
-    strip_prefix = "rules_ml_toolchain-5b12b030160b5e0a4a2188f808bc732d3afd45bd",
-    urls = [
-        "https://github.com/google-ml-infra/rules_ml_toolchain/archive/5b12b030160b5e0a4a2188f808bc732d3afd45bd.tar.gz",
-    ],
-)
-
 load(
     "@rules_ml_toolchain//cc/deps:cc_toolchain_deps.bzl",
     "cc_toolchain_deps",
@@ -51,12 +48,12 @@ cc_toolchain_deps()
 register_toolchains("@rules_ml_toolchain//cc:linux_x86_64_linux_x86_64")
 register_toolchains("@rules_ml_toolchain//cc:linux_aarch64_linux_aarch64")
 
-# Initialize hermetic Python
+# Initialize hermetic Python.
 load("@xla//third_party/py:python_init_rules.bzl", "python_init_rules")
 
 python_init_rules()
 
-load("@xla//third_party/py:python_init_repositories.bzl", "python_init_repositories")
+load("@rules_ml_toolchain//py:python_init_repositories.bzl", "python_init_repositories")
 
 python_init_repositories(
     default_python_version = "system",
@@ -64,12 +61,13 @@ python_init_repositories(
         "3.12": "//third_party/py:requirements_lock_3_12.txt",
         "3.13": "//third_party/py:requirements_lock_3_13.txt",
         "3.14": "//third_party/py:requirements_lock_3_14.txt",
+        "3.14-ft": "//third_party/py:requirements_lock_3_14_ft.txt",
     },
 )
 
-load("@xla//third_party/py:python_init_toolchains.bzl", "python_init_toolchains")
+load("@rules_ml_toolchain//py:python_register_toolchain.bzl", "python_register_toolchain")
 
-python_init_toolchains()
+python_register_toolchain()
 
 load("//third_party/bazel/python:python_init_pip.bzl", "python_init_pip")
 
@@ -79,7 +77,22 @@ load("@pypi//:requirements.bzl", "install_deps")
 
 install_deps()
 
-# Load all XLA dependencies.
+# Override XLA's WORKSPACE pybind11 (2.13.6) with 3.1.0 for Python 3.14t
+# (free-threaded) support and py::mod_gil_not_used(). Must precede
+# xla_workspace2() so tf_http_archive(name = "pybind11", ...) is a no-op.
+load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "pybind11",
+    build_file = "//third_party/bazel/python:pybind11.BUILD",
+    sha256 = "ef712655692a2e9bf7bb7874c022564a45f91d847ddee987e720cd9e28849665",
+    strip_prefix = "pybind11-3.1.0",
+    urls = [
+        "https://github.com/pybind/pybind11/archive/v3.1.0.tar.gz",
+    ],
+)
+
+# Load all XLA dependencies (also provides highway and com_google_fuzztest).
 load("@xla//:workspace2.bzl", "xla_workspace2")
 
 xla_workspace2()
@@ -98,6 +111,7 @@ load(
     "@rules_ml_toolchain//gpu/cuda:cuda_json_init_repository.bzl",
     "cuda_json_init_repository",
 )
+
 cuda_json_init_repository()
 
 load(
@@ -110,9 +124,15 @@ load(
     "cuda_redist_init_repositories",
     "cudnn_redist_init_repository",
 )
+load(
+    "@rules_ml_toolchain//gpu/cuda:cuda_redist_versions.bzl",
+    "REDIST_VERSIONS_TO_BUILD_TEMPLATES",
+)
+load("@xla//third_party/cccl:workspace.bzl", "CCCL_3_4_0_DIST_DICT", "CCCL_GITHUB_VERSIONS_TO_BUILD_TEMPLATES")
 
 cuda_redist_init_repositories(
-    cuda_redistributions = CUDA_REDISTRIBUTIONS,
+    cuda_redistributions = CUDA_REDISTRIBUTIONS | CCCL_3_4_0_DIST_DICT,
+    redist_versions_to_build_templates = REDIST_VERSIONS_TO_BUILD_TEMPLATES | CCCL_GITHUB_VERSIONS_TO_BUILD_TEMPLATES,
 )
 
 cudnn_redist_init_repository(
@@ -125,25 +145,3 @@ load(
 )
 
 cuda_configure(name = "local_config_cuda")
-
-###############################################################################
-##  SparseCore-Specific Dependencies
-###############################################################################
-
-HIGHWAY_VERSION = "1.2.0"
-HIGHWAY_SHA256 = "7e0be78b8318e8bdbf6fa545d2ecb4c90f947df03f7aadc42c1967f019e63343"
-HIGHWAY_ARCHIVE = "https://github.com/google/highway/archive/{version}.tar.gz".format(version = HIGHWAY_VERSION)
-http_archive(
-    name = "highway",
-    sha256 = HIGHWAY_SHA256,
-    strip_prefix = "highway-{version}".format(version = HIGHWAY_VERSION),
-    urls = [HIGHWAY_ARCHIVE],
-)
-
-FUZZTEST_COMMIT = "0f82dad406f431ca5e8607626825be15423ba339"
-
-http_archive(
-    name = "com_google_fuzztest",
-    strip_prefix = "fuzztest-" + FUZZTEST_COMMIT,
-    url = "https://github.com/google/fuzztest/archive/" + FUZZTEST_COMMIT + ".zip",
-)

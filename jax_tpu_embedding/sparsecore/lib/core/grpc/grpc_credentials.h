@@ -16,10 +16,10 @@
 
 #include <memory>
 
-#include "include/grpcpp/security/auth_context.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/security/credentials.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/security/server_credentials.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/support/status.h"  // from @com_github_grpc_grpc
+#include "include/grpcpp/security/auth_context.h"  // from @grpc
+#include "include/grpcpp/security/credentials.h"  // from @grpc
+#include "include/grpcpp/security/server_credentials.h"  // from @grpc
+#include "include/grpcpp/support/status.h"  // from @grpc
 
 namespace jax_sc_embedding {
 namespace rpc {

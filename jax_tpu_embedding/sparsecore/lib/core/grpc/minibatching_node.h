@@ -24,8 +24,8 @@
 #include "absl/log/check.h"  // from @com_google_absl
 #include "absl/strings/str_cat.h"  // from @com_google_absl
 #include "absl/strings/string_view.h"  // from @com_google_absl
-#include "include/grpcpp/server.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/server_builder.h"  // from @com_github_grpc_grpc
+#include "include/grpcpp/server.h"  // from @grpc
+#include "include/grpcpp/server_builder.h"  // from @grpc
 #include "jax_tpu_embedding/sparsecore/lib/core/all_reduce_interface.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce_interface.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce_service_impl.h"

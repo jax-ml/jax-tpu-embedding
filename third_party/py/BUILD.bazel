@@ -11,8 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("@python//:defs.bzl", "compile_pip_requirements")
-load("@python_version_repo//:py_version.bzl", "REQUIREMENTS")
+load(
+    "@python_version_repo//:py_version.bzl",
+    "HERMETIC_PYTHON_VERSION_KIND",
+    "REQUIREMENTS",
+)
+load("@rules_python//python:pip.bzl", "compile_pip_requirements")
 
 licenses(["notice"])
 
@@ -23,6 +27,9 @@ package(
 
 compile_pip_requirements(
     name = "requirements",
+    constraints = (
+        ["constraints_3_14_ft.txt"] if "ft" in HERMETIC_PYTHON_VERSION_KIND else []
+    ),
     extra_args = [
         "--allow-unsafe",
         "--build-isolation",

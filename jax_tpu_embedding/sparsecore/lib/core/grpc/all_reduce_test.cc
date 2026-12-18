@@ -34,9 +34,9 @@
 #include "absl/status/statusor.h"  // from @com_google_absl
 #include "absl/strings/str_cat.h"  // from @com_google_absl
 #include "absl/synchronization/blocking_counter.h"  // from @com_google_absl
-#include "include/grpcpp/client_context.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/create_channel.h"  // from @com_github_grpc_grpc
-#include "include/grpcpp/support/status.h"  // from @com_github_grpc_grpc
+#include "include/grpcpp/client_context.h"  // from @grpc
+#include "include/grpcpp/create_channel.h"  // from @grpc
+#include "include/grpcpp/support/status.h"  // from @grpc
 #include "jax_tpu_embedding/sparsecore/lib/core/all_reduce_interface.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce.grpc.pb.h"
 #include "jax_tpu_embedding/sparsecore/lib/core/grpc/all_reduce.pb.h" // from internal
@@ -113,7 +113,7 @@ class AllReduceTest : public ::testing::Test {
 
     for (int i = 0; i < num_tasks_; ++i) {
       thread_pool_->Schedule([&, i]() {
-        results[i] = nodes_[i]->GetAllReduceInterface()->BlockingAllReduce(
+        results[i] = nodes_[i]->GetAllReduceInterface()->BlockingAllReduce<T>(
             sync_key, inputs[i]);
         barrier.DecrementCount();
       });
@@ -266,7 +266,7 @@ class MultipleLocalValuesAllReduceTest : public ::testing::Test {
       thread_pool_->Schedule([&, thread_id]() {
         int task_id = thread_id / threads_per_task_;
         results[thread_id] =
-            nodes_[task_id]->GetAllReduceInterface()->BlockingAllReduce(
+            nodes_[task_id]->GetAllReduceInterface()->BlockingAllReduce<T>(
                 sync_key, inputs[thread_id]);
         barrier.DecrementCount();
       });

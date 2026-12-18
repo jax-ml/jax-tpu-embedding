@@ -43,6 +43,10 @@ py_test(
 py_binary(
     name = "preprocess_input_benchmarks",
     srcs = ["preprocess_input_benchmarks.py"],
+    target_compatible_with = select({
+        "//:is_py_freethreaded": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
     type_checking = True,
     visibility = CORE_USERS,
     deps = [
@@ -70,6 +74,10 @@ py_test(
     ],
     env = {"JAX_PLATFORMS": "cpu"},
     main = "preprocess_input_benchmarks.py",
+    target_compatible_with = select({
+        "//:is_py_freethreaded": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
     type_checking = True,
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:pybind_input_preprocessing",

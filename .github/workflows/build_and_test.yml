@@ -92,3 +92,50 @@ jobs:
         with:
           path: "/__w/.cache/bazel"
           key: bazel-py3.12-${{ github.ref_name }}-${{ github.sha }}
+
+  build-and-test-cpu-314-ft:
+    runs-on: linux-x86-n4-16
+    container: us-docker.pkg.dev/ml-oss-artifacts-published/ml-public-container/ml-build:latest@sha256:b2c17f237085d2c4da3934d5b1a3e0c776e032a1e6720050d4fd64b99384e449 # ratchet:us-docker.pkg.dev/ml-oss-artifacts-published/ml-public-container/ml-build:latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Rely on `--config=public_cache` (GCS remote cache) rather than saving a
+      # second ~7 GB GitHub Actions cache entry, which would exceed the 10 GB
+      # repo cache quota and evict the primary `bazel-py3.12-*` cache.
+      #
+      # `preprocess_input_benchmarks*` are skipped via `target_compatible_with`
+      # because `google-benchmark` on PyPI only publishes `cp312-abi3` wheels
+      # (no `cp314t` wheel yet). Exclude `//third_party/py:requirements.test` in
+      # the test step because `pip-compile` fails preparing `google-benchmark`'s
+      # sdist metadata under `Py_GIL_DISABLED` (`py_limited_api='cp312'`,
+      # CPython #111506).
+      - name: Build all targets (Python 3.14t)
+        run: |
+          export HERMETIC_PYTHON_VERSION=3.14-ft
+          bazel build --config=public_cache \
+            --@rules_python//python/config_settings:py_freethreaded=yes \
+            //...
+
+      - name: Build cp314t wheel
+        run: |
+          JTE_HERMETIC_PYTHON_VERSION=3.14-ft \
+          JTE_BAZEL_OPTS="--config=public_cache" \
+          JTE_WHEEL_OUTDIR="$PWD/dist" \
+          bash tools/local_build_wheel.sh
+          ls -la "$PWD/dist"/*-cp314-cp314t-*.whl
+
+      - name: Run CPU tests (Python 3.14t)
+        run: |
+          export HERMETIC_PYTHON_VERSION=3.14-ft
+          bazel test --config=public_cache \
+            --@rules_python//python/config_settings:py_freethreaded=yes \
+            --build_tests_only \
+            --test_tag_filters=-requires-tpu \
+            --test_output=errors \
+            --keep_going \
+            -- //... \
+            -//third_party/py:requirements.test
