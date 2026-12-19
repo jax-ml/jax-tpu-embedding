@@ -63,7 +63,10 @@ def sc_scatter(
   """
   if mode not in ["add", "overwrite"]:
     raise ValueError(f"Unsupported mode: {mode}. Must be 'add' or 'overwrite'.")
-  indices = jnp.atleast_1d(jnp.squeeze(indices))
+  # `jnp.squeeze` without an axis does not support symbolic (polymorphic) dims,
+  # so leave 1-D indices as-is.
+  if indices.ndim != 1:
+    indices = jnp.atleast_1d(jnp.squeeze(indices))
   return sc_scatter_p.bind(
       operand,
       indices,
