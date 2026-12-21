@@ -23,6 +23,17 @@ from jax.extend.mlir.dialects import stablehlo as hlo
 from jax.interpreters import mlir
 import numpy as np
 
+VALID_MINIBATCHING_MODES = frozenset({"disabled", "host", "device"})
+
+
+def validate_minibatching_mode(minibatching_mode: str) -> None:
+  """Validates that `minibatching_mode` is a supported mode string."""
+  if minibatching_mode not in VALID_MINIBATCHING_MODES:
+    raise ValueError(
+        "minibatching_mode must be one of"
+        f" {sorted(VALID_MINIBATCHING_MODES)}, got {minibatching_mode!r}."
+    )
+
 
 def annotate_sparse_compute_type(op: ir.OpView) -> ir.OpView:
   """Annotates an MLIR OpView with sparse compute frontend attribute."""

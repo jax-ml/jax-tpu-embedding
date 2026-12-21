@@ -42,8 +42,6 @@ AbsmaxQuantizationBackendConfig = (
 )
 QuantizationBackendConfig = quantization_spec.QuantizationBackendConfig
 
-_VALID_MINIBATCHING_MODES = frozenset({"disabled", "host", "device"})
-
 
 @runtime_checkable
 class QuantizationConfigProtocol(Protocol):
@@ -95,11 +93,7 @@ def _tpu_sparse_dense_matmul_csr_abstract_eval(
 
   del enable_minibatching, table_name
 
-  if minibatching_mode not in _VALID_MINIBATCHING_MODES:
-    raise ValueError(
-        "minibatching_mode must be one of"
-        f" {sorted(_VALID_MINIBATCHING_MODES)}, got {minibatching_mode!r}."
-    )
+  utils.validate_minibatching_mode(minibatching_mode)
 
   embedding_dim = utils.get_embedding_dim(embedding_table)
   utils.validate_abstract_eval_params(
