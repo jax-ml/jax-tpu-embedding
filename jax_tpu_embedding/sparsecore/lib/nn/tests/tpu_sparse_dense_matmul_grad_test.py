@@ -639,7 +639,7 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         expected_table_c, grad_update["table_c"][0][:, :_DIM_C]
     )
     np.testing.assert_equal(
-        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]
+        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]  # pyrefly: ignore[bad-index]
     )
 
     expected_table_d = utils.shard_emb_table(
@@ -660,13 +660,13 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
     )
     np.testing.assert_allclose(
         expected_accumulator_d,
-        grad_update["table_d"][1][:, :_DIM_D],
+        grad_update["table_d"][1][:, :_DIM_D],  # pyrefly: ignore[bad-index]
         rtol=1e-5,
         atol=1e-5,
     )
     np.testing.assert_allclose(
         expected_local_step_d,
-        grad_update["table_d"][2][:, :_DIM_D],
+        grad_update["table_d"][2][:, :_DIM_D],  # pyrefly: ignore[bad-index]
         rtol=1e-5,
         atol=1e-5,
     )
@@ -939,7 +939,7 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         expected_table_c, grad_update["table_c"][0][:, :_DIM_C]
     )
     np.testing.assert_equal(
-        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]
+        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]  # pyrefly: ignore[bad-index]
     )
 
   def test_tpu_sparse_dense_matmul_grad_sharded_two_tables_stacked(self):
@@ -1195,7 +1195,7 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
     )
     np.testing.assert_equal(
         expected_accumulator_c[:_VOC_C, :_DIM_C],
-        grad_update["table_c"][1][:_VOC_C, :_DIM_C],
+        grad_update["table_c"][1][:_VOC_C, :_DIM_C],  # pyrefly: ignore[bad-index]
     )
 
   @parameterized.named_parameters(
@@ -1496,7 +1496,7 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         expected_table_c, grad_update["table_c"][0][:, :_DIM_C]
     )
     np.testing.assert_allclose(
-        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]
+        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]  # pyrefly: ignore[bad-index]
     )
 
   def test_custom_optimizer_with_hyperparameters(self):

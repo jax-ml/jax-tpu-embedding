@@ -554,7 +554,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
         )
     )
 
-    acts = serving_fn(table, gather_ids, scatter_ids, gains)
+    acts = serving_fn(table, gather_ids, scatter_ids, gains)  # pyrefly: ignore[invalid-param-spec]
     self.assertEqual(acts.dtype, expected_dtype)
     np.testing.assert_allclose(
         acts.astype(jnp.float32),
@@ -594,7 +594,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
         functools.partial(nn.lookup_serving, is_univalent=True)
     )
 
-    acts = serving_fn(table, gather_ids, gains=gains)
+    acts = serving_fn(table, gather_ids, gains=gains)  # pyrefly: ignore[invalid-param-spec]
     self.assertEqual(acts.dtype, jnp.bfloat16)
     np.testing.assert_allclose(
         acts.astype(jnp.float32),
@@ -782,7 +782,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     jit_lookup = jax.jit(
         functools.partial(nn.lookup_serving, is_univalent=(True, False, True))
     )
-    embedding0, embedding1, embedding2 = jit_lookup(
+    embedding0, embedding1, embedding2 = jit_lookup(  # pyrefly: ignore[invalid-param-spec]
         (table0, table1, table2),
         (id0, id1_ids, id2),
         row_splits=(None, id1_splits, None),

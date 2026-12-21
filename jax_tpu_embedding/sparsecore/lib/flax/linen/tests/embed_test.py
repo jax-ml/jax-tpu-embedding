@@ -1068,7 +1068,7 @@ class EmbeddingLayerTest(parameterized.TestCase):
           (1, _DIM_A), new_col_id, dtype=np.float32
       )
     np.testing.assert_equal(
-        params_updates[_EMBED_PARAM]['table_a'][0], expected_grad_table_a
+        params_updates[_EMBED_PARAM]['table_a'][0], expected_grad_table_a  # pyrefly: ignore[bad-index]
     )
 
 

@@ -46,7 +46,7 @@ class PallasServingTest(parameterized.TestCase):
         functools.partial(
             nn.lookup_serving, combiner=combiner, strategy=pallas_strategy
         )
-    )(table, uni_ids)
+    )(table, uni_ids)  # pyrefly: ignore[invalid-param-spec]
     uni_expected = nn.lookup_serving(table, uni_ids, is_univalent=True)
     self.assertEqual(uni_actual.dtype, dtype)
     np.testing.assert_allclose(
@@ -78,12 +78,12 @@ class PallasServingTest(parameterized.TestCase):
                 batch_size=batch_size
             ),
         )
-    )(table, padded_ids, row_splits=splits)
+    )(table, padded_ids, row_splits=splits)  # pyrefly: ignore[invalid-param-spec]
     actual_lengths = jax.jit(
         functools.partial(
             nn.lookup_serving, combiner=combiner, strategy=pallas_strategy
         )
-    )(table, padded_ids, row_lengths=lengths)
+    )(table, padded_ids, row_lengths=lengths)  # pyrefly: ignore[invalid-param-spec]
     self.assertEqual(actual_splits.dtype, jnp.float32)
     self.assertEqual(actual_lengths.dtype, jnp.float32)
     np.testing.assert_allclose(actual_splits, expected, rtol=rtol, atol=atol)
@@ -115,7 +115,7 @@ class PallasServingTest(parameterized.TestCase):
                 pad_value=pad, oob_policy=oob_policy
             ),
         )
-    )(table, ids, gains=gains, row_splits=splits)
+    )(table, ids, gains=gains, row_splits=splits)  # pyrefly: ignore[invalid-param-spec]
     # Match ServingLookupStrategy's tail-padding contract on the active prefix.
     expected = nn.lookup_serving(
         table,
@@ -135,7 +135,7 @@ class PallasServingTest(parameterized.TestCase):
                 is_univalent=True, pad_value=pad, oob_policy=oob_policy
             ),
         )
-    )(table, ids, gains=gains)
+    )(table, ids, gains=gains)  # pyrefly: ignore[invalid-param-spec]
     uni_expected = nn.lookup_serving(
         table,
         ids,
@@ -184,7 +184,7 @@ class PallasServingTest(parameterized.TestCase):
             combiner={"uni": "sum", "csr": "mean"},
             strategy=nn.strategy.PallasServingLookupStrategy(pad_value=-1),
         )
-    )(tables, ids, gains=gains, row_splits=splits)
+    )(tables, ids, gains=gains, row_splits=splits)  # pyrefly: ignore[invalid-param-spec]
 
     # Mix plain SPAX ServingLookupStrategy on the univalent table with
     # PallasServingLookupStrategy on the CSR table in a single call.
@@ -199,7 +199,7 @@ class PallasServingTest(parameterized.TestCase):
                 "csr": nn.strategy.PallasServingLookupStrategy(pad_value=-1),
             },
         )
-    )(tables, ids, gains=gains, row_splits=splits)
+    )(tables, ids, gains=gains, row_splits=splits)  # pyrefly: ignore[invalid-param-spec]
 
     ref_uni = nn.lookup_serving(
         tables["uni"], ids["uni"], is_univalent=True, pad_value=-1

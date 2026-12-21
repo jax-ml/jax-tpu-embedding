@@ -173,7 +173,7 @@ class ShakespeareTest(absltest.TestCase):
       activations = sparse_matmul(preprocessed_inputs, embedding_variables)
       # Activations returned by matmul have the same structure as input feature
       # specs which is `frozendict` in this case. Make it a regular dict.
-      activations = dict(activations)
+      activations = dict(activations)  # pyrefly: ignore[no-matching-overload]
       activations = jax.tree_util.tree_map(
           lambda x: jnp.reshape(x, (config.global_batch_size, -1)), activations
       )

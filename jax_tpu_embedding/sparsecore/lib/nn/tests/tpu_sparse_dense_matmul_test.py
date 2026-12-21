@@ -489,8 +489,8 @@ class TpuSparseDenseMatmulTest(parameterized.TestCase, absltest.TestCase):
       expected_emb_activations = expected_emb_activations.reshape(
           len(devices), 16 // len(devices), 6
       )
-    np.testing.assert_equal(activations[0], expected_emb_activations)
-    np.testing.assert_equal(activations[1], expected_emb_activations)
+    np.testing.assert_equal(activations[0], expected_emb_activations)  # pyrefly: ignore[bad-index]
+    np.testing.assert_equal(activations[1], expected_emb_activations)  # pyrefly: ignore[bad-index]
 
   @parameterized.product(
       using_pmap=[False, True],
@@ -635,8 +635,8 @@ class TpuSparseDenseMatmulTest(parameterized.TestCase, absltest.TestCase):
           len(devices), 16 // len(devices), 6
       )
     self.assertLen(activations, 2)
-    np.testing.assert_equal(activations[0], expected_emb_activations_a)
-    np.testing.assert_equal(activations[1], expected_emb_activations_aa)
+    np.testing.assert_equal(activations[0], expected_emb_activations_a)  # pyrefly: ignore[bad-index]
+    np.testing.assert_equal(activations[1], expected_emb_activations_aa)  # pyrefly: ignore[bad-index]
 
   @parameterized.product(
       using_pmap=[False, True],
@@ -744,7 +744,7 @@ class TpuSparseDenseMatmulTest(parameterized.TestCase, absltest.TestCase):
     )
     if using_pmap:
       expected_emb_activations = expected_emb_activations.reshape(1, 16, 6)
-    np.testing.assert_equal(activations[0], expected_emb_activations)
+    np.testing.assert_equal(activations[0], expected_emb_activations)  # pyrefly: ignore[bad-index]
 
   @parameterized.product(
       using_pmap=[False, True],
@@ -1351,7 +1351,7 @@ class TpuSparseDenseMatmulTest(parameterized.TestCase, absltest.TestCase):
     if not using_pmap:
       expected_act_country = expected_act_country.reshape(16, 16)
     np.testing.assert_equal(
-        activations[0],  # country
+        activations[0],  # country  # pyrefly: ignore[bad-index]
         expected_act_country,
         "country activations do not match",
     )
@@ -1360,7 +1360,7 @@ class TpuSparseDenseMatmulTest(parameterized.TestCase, absltest.TestCase):
     if not using_pmap:
       expected_act_language = expected_act_language.reshape(16, 16)
     np.testing.assert_equal(
-        activations[1],  # language
+        activations[1],  # language  # pyrefly: ignore[bad-index]
         expected_act_language,
         "language activations do not match",
     )
@@ -1369,7 +1369,7 @@ class TpuSparseDenseMatmulTest(parameterized.TestCase, absltest.TestCase):
     if not using_pmap:
       expected_act_related_item = expected_act_related_item.reshape(16, 16)
     np.testing.assert_equal(
-        activations[2],  # related_item
+        activations[2],  # related_item  # pyrefly: ignore[bad-index]
         expected_act_related_item,
         "related_item activations do not match",
     )
@@ -1458,7 +1458,7 @@ class TpuSparseDenseMatmulTest(parameterized.TestCase, absltest.TestCase):
     self.assertLen(activations, 1)
     # The quantization and dequantization can introduce small errors.
     np.testing.assert_allclose(
-        activations["quantized_feature"], expected_emb_activations, atol=0.5
+        activations["quantized_feature"], expected_emb_activations, atol=0.5  # pyrefly: ignore[bad-index]
     )
 
   def _jit_single_table_matmul(
