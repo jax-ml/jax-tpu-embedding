@@ -132,7 +132,7 @@ class ServingLookupStrategy(base.LookupStrategy):
   is_univalent: bool = False
 
   @override
-  def wrap_forward(self, forward_fn: Callable[..., Any]) -> Callable[..., Any]:
+  def wrap_forward[**P, R](self, forward_fn: Callable[P, R]) -> Callable[P, R]:
     """Wraps forward pipeline in a single fused SparseCore computation."""
     if sc_region.in_sc_region():
       return forward_fn
@@ -427,7 +427,7 @@ class ServingLookupStrategy(base.LookupStrategy):
       inputs: base.RawInputs | base.PreparedInputs,
       *,
       grad_output: jax.Array | None = None,
-      opt_state: Any = None,
+      opt_state: object = None,
   ) -> base.PreparedInputs:
     """Backward input preparation: Not supported in serving strategy."""
     del inputs, grad_output, opt_state

@@ -29,6 +29,8 @@ from jax_tpu_embedding.spax.nn import strategy as strategy_lib
 from jax_tpu_embedding.spax.optimizer import base as optimizer_base
 
 type PyTree[T] = T | Mapping[str, PyTree[T]] | Sequence[PyTree[T]]
+type TableSharding = PartitionSpec | str | tuple[str, ...] | None
+type OptState = PyTree[jax.Array | None]
 
 
 def _bound_axes(axis_names: tuple[str, ...]) -> tuple[str, ...]:
@@ -119,9 +121,9 @@ def _run_forward_stages(
   return strategy.wrap_forward(_forward_pipeline)(table, inputs)
 
 
-def _run_backward_stages(
+def _run_backward_stages[OptStateT: OptState](
     table: jax.Array,
-    opt_state: Any,
+    opt_state: OptStateT,
     grad_output: jax.Array,
     inputs: strategy_lib.PreparedInputs,
     strategy: strategy_lib.LookupStrategy,
@@ -140,12 +142,12 @@ def _run_backward_stages(
     replicate_axes: tuple[str, ...] = (),
     combiner: combiner_lib.Combiner | str = "sum",
     sharding_mode: sharding_lib.ShardingMode | str = "mod",
-) -> tuple[jax.Array, Any]:
+) -> tuple[jax.Array, OptStateT]:
   """Executes the backward adjoint stages and in-place optimizer update."""
 
   def _backward_pipeline(
       table: jax.Array,
-      opt_state: Any,
+      opt_state: OptStateT,
       grad_output: jax.Array,
       inputs: strategy_lib.PreparedInputs,
       residuals: (
@@ -155,7 +157,7 @@ def _run_backward_stages(
           ]
           | None
       ),
-  ) -> tuple[jax.Array, Any]:
+  ) -> tuple[jax.Array, OptStateT]:
     if residuals is None:
       with jax.named_scope("spax:bwd_1_recompute_partition_and_sort_ids"):
         send_ids, send_counts, send_offsets, ctx = (
@@ -204,7 +206,7 @@ def _run_backward_stages(
   )
 
 
-def _to_table_partition_spec(sharding_spec: Any) -> PartitionSpec:
+def _to_table_partition_spec(sharding_spec: TableSharding) -> PartitionSpec:
   """Normalizes a table sharding specification into a PartitionSpec."""
   if sharding_spec is None:
     return PartitionSpec()
@@ -401,7 +403,7 @@ def lookup[TableTree: PyTree[jax.Array]](
     indices: Any,
     *,
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
-    sharding: PyTree[Any] | None = None,
+    sharding: PyTree[TableSharding] = None,
     sharding_mode: (
         sharding_lib.ShardingMode | str
     ) = sharding_lib.ShardingMode.MOD,
@@ -622,9 +624,9 @@ def lookup[TableTree: PyTree[jax.Array]](
 def _prepare_backward_and_residuals(
     _,
     query_idx: Any,
-    table_residual: Any,
+    table_residual: strategy_lib.Residuals | None,
     table_grad: jax.Array,
-    table_opt_state: Any,
+    table_opt_state: OptState,
     table_strategy: strategy_lib.LookupStrategy,
 ) -> tuple[
     strategy_lib.PreparedInputs,
@@ -655,22 +657,22 @@ def _prepare_backward_and_residuals(
   return prepared_input, None
 
 
-def apply_and_update[TableTree: PyTree[jax.Array]](
+def apply_and_update[TableTree: PyTree[jax.Array], OptStateT: OptState](
     table: TableTree,
-    opt_state: Any,
+    opt_state: OptStateT,
     *,
     grad_output: PyTree[jax.Array],
     indices: Any = None,
     residuals: PyTree[strategy_lib.Residuals] | None = None,
     optimizer: PyTree[optimizer_base.FusedOptimizer],
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
-    sharding: PyTree[Any] | None = None,
+    sharding: PyTree[TableSharding] = None,
     sharding_mode: (
         sharding_lib.ShardingMode | str
     ) = sharding_lib.ShardingMode.MOD,
     combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
     strategy: PyTree[strategy_lib.LookupStrategy] | None = None,
-) -> tuple[TableTree, Any]:
+) -> tuple[TableTree, OptStateT]:
   """Fused backward pass + in-place SparseCore optimizer update.
 
   Performs backward gradient routing and executes in-place optimizer parameter
@@ -764,9 +766,9 @@ def apply_and_update[TableTree: PyTree[jax.Array]](
       tables, mesh, sharding, is_single=is_single
   )
 
-  def _backward_single_table(
+  def _backward_single_table[TableOptStateT: OptState](
       single_table: jax.Array,
-      table_opt_state: Any,
+      table_opt_state: TableOptStateT,
       table_grad: jax.Array,
       prepared_input: strategy_lib.PreparedInputs,
       stage_residual: (
@@ -782,7 +784,7 @@ def apply_and_update[TableTree: PyTree[jax.Array]](
       num_shards: int,
       sharded_axis: str | tuple[str, ...],
       replicate_axes: tuple[str, ...],
-  ) -> tuple[jax.Array, Any]:
+  ) -> tuple[jax.Array, TableOptStateT]:
     return _run_backward_stages(
         single_table,
         table_opt_state,
@@ -931,16 +933,17 @@ def _build_serving_indices(
   """Packs per-table serving inputs into the tuple format expected by `ServingLookupStrategy`."""
   if table_row_splits is not None and table_row_lengths is not None:
     raise ValueError("row_lengths and row_splits are mutually exclusive.")
-  table_indices: tuple[Any, ...] = (
-      table_gather_ids,
+  rest: list[jax.Array | None] = [
       table_scatter_ids,
       table_gains,
       table_row_lengths,
       table_row_splits,
-  )
-  while len(table_indices) > 1 and table_indices[-1] is None:
-    table_indices = table_indices[:-1]
-  return table_gather_ids if len(table_indices) == 1 else table_indices
+  ]
+  while rest and rest[-1] is None:
+    rest.pop()
+  if not rest:
+    return table_gather_ids
+  return (table_gather_ids, *rest)
 
 
 def _build_serving_strategy(
@@ -982,7 +985,11 @@ def lookup_serving[TableTree: PyTree[jax.Array]](
     quantization_config: PyTree[
         quantization_spec.QuantizationConfig | None
     ] = None,
-    **kwargs: Any,
+    mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
+    sharding: PyTree[TableSharding] = None,
+    sharding_mode: (
+        sharding_lib.ShardingMode | str
+    ) = sharding_lib.ShardingMode.MOD,
 ) -> TableTree:
   """Convenience helper for forward-only serving lookup with fused gather-scatter.
 
@@ -993,9 +1000,9 @@ def lookup_serving[TableTree: PyTree[jax.Array]](
   value (broadcast across tables) or as a PyTree matching ``table``.
 
   Args:
-    table: Embedding weight table array of shape
-      ``[vocab_size, embedding_dim]``, or a PyTree of table arrays for fused
-      multi-table execution.
+    table: Embedding weight table array of shape ``[vocab_size,
+      embedding_dim]``, or a PyTree of table arrays for fused multi-table
+      execution.
     gather_ids: 1D array of table row indices to gather, or a PyTree matching
       ``table``.
     scatter_ids: Optional 1D array of batch row indices to scatter gathered
@@ -1029,7 +1036,9 @@ def lookup_serving[TableTree: PyTree[jax.Array]](
     quantization_config: Optional ``QuantizationConfig`` instance or PyTree
       matching ``table`` for pre-aggregation simulated quantization. Requires
       ``float32`` tables. ``None`` disables quantization.
-    **kwargs: Additional arguments forwarded to ``lookup()``.
+    mesh: Optional JAX device mesh forwarded to ``lookup()``.
+    sharding: Optional table sharding specification forwarded to ``lookup()``.
+    sharding_mode: Vocabulary sharding mode forwarded to ``lookup()``.
 
   Returns:
     Pooled activation array of shape ``[batch_size, embedding_dim]`` (or
@@ -1118,8 +1127,10 @@ def lookup_serving[TableTree: PyTree[jax.Array]](
   return lookup(
       table,
       indices[0] if is_single else indices,
+      mesh=mesh,
+      sharding=sharding,
+      sharding_mode=sharding_mode,
       combiner=combiner,
       strategy=resolved_strategies[0] if is_single else resolved_strategies,
       quantization_config=quantization_config,
-      **kwargs,
   )[0]

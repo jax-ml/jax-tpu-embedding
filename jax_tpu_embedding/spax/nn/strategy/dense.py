@@ -13,7 +13,7 @@
 # limitations under the License.
 """SPAX dense embedding lookup strategy."""
 
-from typing import Any, override
+from typing import override
 
 import jax
 import jax.numpy as jnp
@@ -73,7 +73,7 @@ class DenseLookupStrategy(base.LookupStrategy):
       inputs: base.RawInputs | base.PreparedInputs,
       *,
       grad_output: jax.Array | None = None,
-      opt_state: Any = None,
+      opt_state: object = None,
   ) -> base.PreparedInputs:
     """Prepares flattened indices and segment IDs for dense backward updates."""
     del grad_output, opt_state

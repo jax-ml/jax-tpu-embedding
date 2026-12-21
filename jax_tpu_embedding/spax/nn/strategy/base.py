@@ -197,13 +197,13 @@ class LookupStrategy(abc.ABC):
   sees ``PreparedInputs``, never the context.
   """
 
-  def wrap_forward(self, forward_fn: Callable[..., Any]) -> Callable[..., Any]:
+  def wrap_forward[**P, R](self, forward_fn: Callable[P, R]) -> Callable[P, R]:
     """Wraps forward execution pipeline with hardware scheduling metadata."""
     return forward_fn
 
-  def wrap_backward(
-      self, backward_fn: Callable[..., Any]
-  ) -> Callable[..., Any]:
+  def wrap_backward[**P, R](
+      self, backward_fn: Callable[P, R]
+  ) -> Callable[P, R]:
     """Wraps backward adjoint pipeline with hardware scheduling metadata."""
     return backward_fn
 
@@ -241,7 +241,7 @@ class LookupStrategy(abc.ABC):
       inputs: RawInputs | PreparedInputs,
       *,
       grad_output: jax.Array | None = None,
-      opt_state: Any = None,
+      opt_state: object = None,
   ) -> PreparedInputs:
     """Prepares input metadata and pre-step hooks for backward execution.
 

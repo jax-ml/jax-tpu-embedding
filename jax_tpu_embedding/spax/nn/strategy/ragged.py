@@ -13,7 +13,7 @@
 # limitations under the License.
 """SPAX ragged embedding lookup strategy."""
 
-from typing import Any, override
+from typing import override
 
 import jax
 import jax.numpy as jnp
@@ -72,7 +72,7 @@ class RaggedLookupStrategy(dense.DenseLookupStrategy):
       inputs: base.RawInputs | base.PreparedInputs,
       *,
       grad_output: jax.Array | None = None,
-      opt_state: Any = None,
+      opt_state: object = None,
   ) -> base.PreparedInputs:
     """Prepares variable-length ragged inputs for backward updates."""
     del grad_output, opt_state

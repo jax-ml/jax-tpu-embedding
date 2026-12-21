@@ -282,7 +282,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     )
 
   def _unpack_csr(
-      self, inputs: Any
+      self, inputs: base.RawInputs
   ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
     if not isinstance(inputs, (tuple, list)) or len(inputs) != 4:
       raise TypeError(
@@ -792,7 +792,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     )
 
   @override
-  def wrap_forward(self, forward_fn: Callable[..., Any]) -> Callable[..., Any]:
+  def wrap_forward[**P, R](self, forward_fn: Callable[P, R]) -> Callable[P, R]:
     """Wraps forward pipeline in a single fused SparseCore computation."""
     if sc_region.in_sc_region():
       return forward_fn
@@ -804,9 +804,9 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     )
 
   @override
-  def wrap_backward(
-      self, backward_fn: Callable[..., Any]
-  ) -> Callable[..., Any]:
+  def wrap_backward[**P, R](
+      self, backward_fn: Callable[P, R]
+  ) -> Callable[P, R]:
     """Wraps backward pipeline in a single fused SparseCore computation."""
     return self.wrap_forward(backward_fn)
 
