@@ -347,16 +347,18 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         ],
     )
 
-    table_c_vars = (
-        jax.make_array_from_single_device_arrays(
+    table_c_vars = embedding.EmbeddingVariables(
+        table=jax.make_array_from_single_device_arrays(
             shape=(_VOC_C, table_dim_c),
             sharding=sharding,
             arrays=emb_table_c_devices[0],
         ),
-        jax.make_array_from_single_device_arrays(
-            shape=(_VOC_C, table_dim_c),
-            sharding=sharding,
-            arrays=emb_table_c_devices[1],
+        slot=(
+            jax.make_array_from_single_device_arrays(
+                shape=(_VOC_C, table_dim_c),
+                sharding=sharding,
+                arrays=emb_table_c_devices[1],
+            ),
         ),
     )
 
@@ -393,21 +395,23 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
             )
         ],
     )
-    table_d_vars = (
-        jax.make_array_from_single_device_arrays(
+    table_d_vars = embedding.EmbeddingVariables(
+        table=jax.make_array_from_single_device_arrays(
             shape=(_VOC_D, table_dim_d),
             sharding=sharding,
             arrays=emb_table_d_devices[0],
         ),
-        jax.make_array_from_single_device_arrays(
-            shape=(_VOC_D, table_dim_d),
-            sharding=sharding,
-            arrays=emb_table_d_devices[1],
-        ),
-        jax.make_array_from_single_device_arrays(
-            shape=(_VOC_D, table_dim_d),
-            sharding=sharding,
-            arrays=emb_table_d_devices[2],
+        slot=(
+            jax.make_array_from_single_device_arrays(
+                shape=(_VOC_D, table_dim_d),
+                sharding=sharding,
+                arrays=emb_table_d_devices[1],
+            ),
+            jax.make_array_from_single_device_arrays(
+                shape=(_VOC_D, table_dim_d),
+                sharding=sharding,
+                arrays=emb_table_d_devices[2],
+            ),
         ),
     )
     embedding_variables = {
@@ -636,10 +640,10 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         expected_grad_table_b, grad_update["table_b"][0][:, :_DIM_B]
     )
     np.testing.assert_equal(
-        expected_table_c, grad_update["table_c"][0][:, :_DIM_C]
+        expected_table_c, grad_update["table_c"].table[:, :_DIM_C]
     )
     np.testing.assert_equal(
-        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]  # pyrefly: ignore[bad-index]
+        expected_accumulator_c, grad_update["table_c"].slot[0][:, :_DIM_C]
     )
 
     expected_table_d = utils.shard_emb_table(
@@ -654,19 +658,19 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
 
     np.testing.assert_allclose(
         expected_table_d,
-        grad_update["table_d"][0][:, :_DIM_D],
+        grad_update["table_d"].table[:, :_DIM_D],
         rtol=1e-5,
         atol=1e-5,
     )
     np.testing.assert_allclose(
         expected_accumulator_d,
-        grad_update["table_d"][1][:, :_DIM_D],  # pyrefly: ignore[bad-index]
+        grad_update["table_d"].slot[0][:, :_DIM_D],
         rtol=1e-5,
         atol=1e-5,
     )
     np.testing.assert_allclose(
         expected_local_step_d,
-        grad_update["table_d"][2][:, :_DIM_D],  # pyrefly: ignore[bad-index]
+        grad_update["table_d"].slot[1][:, :_DIM_D],
         rtol=1e-5,
         atol=1e-5,
     )
@@ -782,16 +786,18 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         ],
     )
     sharding = NamedSharding(mesh, P("x", None))
-    table_c_vars = (
-        jax.make_array_from_single_device_arrays(
+    table_c_vars = embedding.EmbeddingVariables(
+        table=jax.make_array_from_single_device_arrays(
             shape=(_VOC_C, table_dim_c),
             sharding=sharding,
             arrays=emb_table_c_devices[0],
         ),
-        jax.make_array_from_single_device_arrays(
-            shape=(_VOC_C, table_dim_c),
-            sharding=sharding,
-            arrays=emb_table_c_devices[1],
+        slot=(
+            jax.make_array_from_single_device_arrays(
+                shape=(_VOC_C, table_dim_c),
+                sharding=sharding,
+                arrays=emb_table_c_devices[1],
+            ),
         ),
     )
     embedding_variables = {
@@ -936,10 +942,10 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         expected_grad_table_b, grad_update["table_b"][0][:, :_DIM_B]
     )
     np.testing.assert_equal(
-        expected_table_c, grad_update["table_c"][0][:, :_DIM_C]
+        expected_table_c, grad_update["table_c"].table[:, :_DIM_C]
     )
     np.testing.assert_equal(
-        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]  # pyrefly: ignore[bad-index]
+        expected_accumulator_c, grad_update["table_c"].slot[0][:, :_DIM_C]
     )
 
   def test_tpu_sparse_dense_matmul_grad_sharded_two_tables_stacked(self):
@@ -1032,16 +1038,18 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         ],
     )
     sharding = NamedSharding(mesh, P("x", None))
-    table_c_vars = (
-        jax.make_array_from_single_device_arrays(
+    table_c_vars = embedding.EmbeddingVariables(
+        table=jax.make_array_from_single_device_arrays(
             shape=(padded_vocab_c, table_dim_c),
             sharding=sharding,
             arrays=emb_table_c_devices[0],
         ),
-        jax.make_array_from_single_device_arrays(
-            shape=(padded_vocab_c, table_dim_c),
-            sharding=sharding,
-            arrays=emb_table_c_devices[1],
+        slot=(
+            jax.make_array_from_single_device_arrays(
+                shape=(padded_vocab_c, table_dim_c),
+                sharding=sharding,
+                arrays=emb_table_c_devices[1],
+            ),
         ),
     )
     embedding_variables = {
@@ -1191,11 +1199,11 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
     )
     np.testing.assert_equal(
         expected_grad_table_c[:_VOC_C, :_DIM_C],
-        grad_update["table_c"][0][:_VOC_C, :_DIM_C],
+        grad_update["table_c"].table[:_VOC_C, :_DIM_C],
     )
     np.testing.assert_equal(
         expected_accumulator_c[:_VOC_C, :_DIM_C],
-        grad_update["table_c"][1][:_VOC_C, :_DIM_C],  # pyrefly: ignore[bad-index]
+        grad_update["table_c"].slot[0][:_VOC_C, :_DIM_C],
     )
 
   @parameterized.named_parameters(
@@ -1388,18 +1396,22 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
 
     sharding = NamedSharding(mesh, P("x", None))
     embedding_variables = {
-        "table_c": (
-            jax.make_array_from_single_device_arrays(
+        "table_c": embedding.EmbeddingVariables(
+            table=jax.make_array_from_single_device_arrays(
                 shape=(_VOC_C, table_dim_c),
                 sharding=sharding,
                 arrays=[
                     jax.device_put(emb_table_c_sharded[0], device=devices[0])
                 ],
             ),
-            jax.make_array_from_single_device_arrays(
-                shape=(_VOC_C, table_dim_c),
-                sharding=sharding,
-                arrays=[jax.device_put(accumulator_init, device=devices[0])],
+            slot=(
+                jax.make_array_from_single_device_arrays(
+                    shape=(_VOC_C, table_dim_c),
+                    sharding=sharding,
+                    arrays=[
+                        jax.device_put(accumulator_init, device=devices[0])
+                    ],
+                ),
             ),
         )
     }
@@ -1493,10 +1505,10 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
     )
 
     np.testing.assert_allclose(
-        expected_table_c, grad_update["table_c"][0][:, :_DIM_C]
+        expected_table_c, grad_update["table_c"].table[:, :_DIM_C]
     )
     np.testing.assert_allclose(
-        expected_accumulator_c, grad_update["table_c"][1][:, :_DIM_C]  # pyrefly: ignore[bad-index]
+        expected_accumulator_c, grad_update["table_c"].slot[0][:, :_DIM_C]
     )
 
   def test_custom_optimizer_with_hyperparameters(self):
@@ -1750,16 +1762,18 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
         ],
     )
     sharding = NamedSharding(mesh, P("x", None))
-    table_c_vars = (
-        jax.make_array_from_single_device_arrays(
+    table_c_vars = embedding.EmbeddingVariables(
+        table=jax.make_array_from_single_device_arrays(
             shape=(padded_vocab_c, table_dim_c),
             sharding=sharding,
             arrays=emb_table_c_devices[0],
         ),
-        jax.make_array_from_single_device_arrays(
-            shape=(padded_vocab_c, table_dim_c),
-            sharding=sharding,
-            arrays=emb_table_c_devices[1],
+        slot=(
+            jax.make_array_from_single_device_arrays(
+                shape=(padded_vocab_c, table_dim_c),
+                sharding=sharding,
+                arrays=emb_table_c_devices[1],
+            ),
         ),
     )
     embedding_variables = {
@@ -1848,14 +1862,14 @@ class TpuSparseDenseMatmulGradTest(parameterized.TestCase):
     )
     # Check whole table C
     np.testing.assert_allclose(
-        grad_update["table_c"][0],
+        grad_update["table_c"].table,
         expected_grad_table_c,
         rtol=1e-5,
         atol=1e-5,
     )
     # Check whole accumulator C
     np.testing.assert_allclose(
-        grad_update["table_c"][1],
+        grad_update["table_c"].slot[0],
         expected_accumulator_c,
         rtol=1e-5,
         atol=1e-5,

@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from collections.abc import Mapping
 import functools
 import sys
 
@@ -173,7 +174,8 @@ class ShakespeareTest(absltest.TestCase):
       activations = sparse_matmul(preprocessed_inputs, embedding_variables)
       # Activations returned by matmul have the same structure as input feature
       # specs which is `frozendict` in this case. Make it a regular dict.
-      activations = dict(activations)  # pyrefly: ignore[no-matching-overload]
+      assert isinstance(activations, Mapping)
+      activations = dict(activations)
       activations = jax.tree_util.tree_map(
           lambda x: jnp.reshape(x, (config.global_batch_size, -1)), activations
       )

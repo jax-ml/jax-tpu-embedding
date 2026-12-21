@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from collections.abc import Mapping
 import functools
 from typing import override
 
@@ -1067,8 +1068,9 @@ class EmbeddingLayerTest(parameterized.TestCase):
       expected_grad_table_a[i, :_DIM_A] = np.full(
           (1, _DIM_A), new_col_id, dtype=np.float32
       )
+    assert isinstance(params_updates, Mapping)
     np.testing.assert_equal(
-        params_updates[_EMBED_PARAM]['table_a'][0], expected_grad_table_a  # pyrefly: ignore[bad-index]
+        params_updates[_EMBED_PARAM]['table_a'][0], expected_grad_table_a
     )
 
 
