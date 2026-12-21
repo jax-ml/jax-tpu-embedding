@@ -546,15 +546,18 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     batch_size = None if is_univalent else 2
 
     serving_fn = jax.jit(
-        functools.partial(
-            nn.lookup_serving,
+        lambda table, gather_ids, scatter_ids, gains: nn.lookup_serving(
+            table,
+            gather_ids,
+            scatter_ids,
+            gains,
             batch_size=batch_size,
             is_univalent=is_univalent,
             pad_value=-1,
         )
     )
 
-    acts = serving_fn(table, gather_ids, scatter_ids, gains)  # pyrefly: ignore[invalid-param-spec]
+    acts = serving_fn(table, gather_ids, scatter_ids, gains)
     self.assertEqual(acts.dtype, expected_dtype)
     np.testing.assert_allclose(
         acts.astype(jnp.float32),
@@ -591,10 +594,12 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     gains = jnp.array([0.5, 2.0], dtype=jnp.bfloat16)
 
     serving_fn = jax.jit(
-        functools.partial(nn.lookup_serving, is_univalent=True)
+        lambda table, gather_ids, gains: nn.lookup_serving(
+            table, gather_ids, gains=gains, is_univalent=True
+        )
     )
 
-    acts = serving_fn(table, gather_ids, gains=gains)  # pyrefly: ignore[invalid-param-spec]
+    acts = serving_fn(table, gather_ids, gains)
     self.assertEqual(acts.dtype, jnp.bfloat16)
     np.testing.assert_allclose(
         acts.astype(jnp.float32),
@@ -602,7 +607,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
         rtol=1e-5,
     )
 
-    hlo_text = serving_fn.lower(table, gather_ids, gains=gains).as_text("hlo")
+    hlo_text = serving_fn.lower(table, gather_ids, gains).as_text("hlo")
     sc_bodies = _sc_computation_bodies(hlo_text)
     self.assertLen(sc_bodies, 1)
     fuse_limit_lines = [
@@ -780,12 +785,14 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     id2 = jnp.array([1, 3], dtype=jnp.int32)
 
     jit_lookup = jax.jit(
-        functools.partial(nn.lookup_serving, is_univalent=(True, False, True))
+        lambda ts, ids, splits: nn.lookup_serving(
+            ts, ids, row_splits=splits, is_univalent=(True, False, True)
+        )
     )
-    embedding0, embedding1, embedding2 = jit_lookup(  # pyrefly: ignore[invalid-param-spec]
+    embedding0, embedding1, embedding2 = jit_lookup(
         (table0, table1, table2),
         (id0, id1_ids, id2),
-        row_splits=(None, id1_splits, None),
+        (None, id1_splits, None),
     )
     np.testing.assert_allclose(embedding0, table0[id0], rtol=1e-5)
     np.testing.assert_allclose(
@@ -798,7 +805,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     hlo_text = jit_lookup.lower(
         (table0, table1, table2),
         (id0, id1_ids, id2),
-        row_splits=(None, id1_splits, None),
+        (None, id1_splits, None),
     ).as_text("hlo")
     sc_bodies = _sc_computation_bodies(hlo_text)
     self.assertLen(sc_bodies, 1)
