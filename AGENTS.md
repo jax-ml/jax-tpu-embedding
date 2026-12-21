@@ -147,9 +147,8 @@ makes.
 **Resolution**: Follow this structure and template:
 
 *   **Title (<= 65 characters)**: Imperative summary of the change.
-*   **Motivation (1-3 sentences)**: State the problem or bottleneck in plain
-    English (`Previously, ...`), without pasting multi-line code expressions or
-    line numbers.
+*   **Motivation (1-3 sentences)**: State the problem, bottleneck, or goal in
+    plain English, without pasting multi-line code expressions or line numbers.
 *   **Summary (2-4 bullets)**: State the key design changes only. Do not list
     modified file paths, recite the diff function by function, narrate added
     unit tests, paste `.o`/`.so` byte sizes, or list rejected experiments tried
@@ -159,10 +158,9 @@ makes.
 ```markdown
 Store PartitionedCooTensorsT bucket offsets inline
 
-Previously, `PartitionedCooTensorsT` stored `bucket_offsets_` in a
-`std::vector<int>` and grew it inside `Add`, causing a heap allocation per
-SparseCore partition and keeping capacity checks in the inner deduplication
-loop.
+`PartitionedCooTensorsT` stored `bucket_offsets_` in a `std::vector<int>` and
+grew it inside `Add`, causing a heap allocation per SparseCore partition and
+keeping capacity checks in the inner deduplication loop.
 
 * Store `bucket_offsets_` in `absl::InlinedVector<int,
   CooFormat::kMaxMinibatchingBuckets + 1>` (65 ints max) to avoid per-partition
