@@ -489,6 +489,77 @@ class SparseDenseMatmulCsrTest(parameterized.TestCase):
         config["sparse_dense_matmul_config"]["table_name"], "my_table"
     )
 
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="default",
+          minibatching_mode=None,
+          expected_mode="disabled",
+      ),
+      dict(
+          testcase_name="disabled",
+          minibatching_mode="disabled",
+          expected_mode="disabled",
+      ),
+      dict(
+          testcase_name="host",
+          minibatching_mode="host",
+          expected_mode="host",
+      ),
+      dict(
+          testcase_name="device",
+          minibatching_mode="device",
+          expected_mode="device",
+      ),
+  )
+  def test_sc_emb_forward_pass_lowering_has_minibatching_mode(
+      self, minibatching_mode: str | None, expected_mode: str
+  ):
+    ids = jax.ShapeDtypeStruct((16,), jnp.int32)
+    gains = jax.ShapeDtypeStruct((16,), jnp.float32)
+    table = jax.ShapeDtypeStruct((self.vocab_size, self.emb_size), jnp.float32)
+    bind_kwargs: dict[str, int | str] = {
+        "device_batch_size": self.batch_size,
+        "max_ids_per_partition": 16,
+        "max_unique_ids_per_partition": 16,
+    }
+    if minibatching_mode is not None:
+      bind_kwargs["minibatching_mode"] = minibatching_mode
+    lowered = jax.jit(
+        functools.partial(
+            sparse_dense_matmul_csr.tpu_sparse_dense_matmul_csr_primitive.bind,
+            **bind_kwargs,
+        )
+    ).lower(ids, ids, ids, gains, np.int32(1), table)
+    module = lowered.compiler_ir()
+    assert module is not None
+    with module.context:
+      custom_calls = []
+      for func in module.body.operations:
+        for op in func.regions[0].blocks[0].operations:
+          if op.operation.name == "stablehlo.custom_call":
+            custom_calls.append(op)
+      self.assertLen(custom_calls, 1)
+      frontend_attrs = ir.DictAttr(
+          custom_calls[0].attributes["mhlo.frontend_attributes"]
+      )
+      mode = ir.StringAttr(frontend_attrs["_xla_minibatching_mode"]).value
+    self.assertEqual(mode, expected_mode)
+
+  def test_sc_emb_forward_pass_invalid_minibatching_mode(self):
+    ids = jax.ShapeDtypeStruct((16,), jnp.int32)
+    gains = jax.ShapeDtypeStruct((16,), jnp.float32)
+    table = jax.ShapeDtypeStruct((self.vocab_size, self.emb_size), jnp.float32)
+    with self.assertRaisesRegex(ValueError, "minibatching_mode must be one of"):
+      jax.jit(
+          functools.partial(
+              sparse_dense_matmul_csr.tpu_sparse_dense_matmul_csr_primitive.bind,
+              device_batch_size=self.batch_size,
+              max_ids_per_partition=16,
+              max_unique_ids_per_partition=16,
+              minibatching_mode="invalid",
+          )
+      ).lower(ids, ids, ids, gains, np.int32(1), table)
+
   def test_sc_emb_quantization_config_validation(self):
     mesh = jax.sharding.Mesh(self.global_devices, "x")
     lhs_row_pointers, lhs_ids, lhs_sids, lhs_gains = (

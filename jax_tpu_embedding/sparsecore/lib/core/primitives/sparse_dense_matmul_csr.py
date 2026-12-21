@@ -42,6 +42,8 @@ AbsmaxQuantizationBackendConfig = (
 )
 QuantizationBackendConfig = quantization_spec.QuantizationBackendConfig
 
+_VALID_MINIBATCHING_MODES = frozenset({"disabled", "host", "device"})
+
 
 @runtime_checkable
 class QuantizationConfigProtocol(Protocol):
@@ -87,10 +89,17 @@ def _tpu_sparse_dense_matmul_csr_abstract_eval(
     # NOMUTANTS -- unused param for abstract eval.
     enable_minibatching: bool = False,
     table_name: str | None = None,
+    minibatching_mode: str = "disabled",
 ) -> core.ShapedArray:
   """Abstract eval for sdmm_csr."""
 
   del enable_minibatching, table_name
+
+  if minibatching_mode not in _VALID_MINIBATCHING_MODES:
+    raise ValueError(
+        "minibatching_mode must be one of"
+        f" {sorted(_VALID_MINIBATCHING_MODES)}, got {minibatching_mode!r}."
+    )
 
   embedding_dim = utils.get_embedding_dim(embedding_table)
   utils.validate_abstract_eval_params(
@@ -162,6 +171,7 @@ def _tpu_sparse_dense_matmul_csr_lowering(
     quantization_config: QuantizationConfigProtocol | None = None,
     enable_minibatching: bool = False,
     table_name: str | None = None,
+    minibatching_mode: str = "disabled",
 ) -> Sequence[ir.Value]:
   """Lowering for tpu_sparse_dense_matmul_csr."""
   (out_aval,) = ctx.avals_out
@@ -220,6 +230,10 @@ def _tpu_sparse_dense_matmul_csr_lowering(
       ]
   )
 
+  frontend_attrs = ir.DictAttr.get({
+      "_xla_minibatching_mode": ir.StringAttr.get(minibatching_mode),
+  })
+
   if enable_minibatching:  # Buffer contains minibatches
     call_target = "SparseDenseMatmulWithMinibatchingOp"
   else:  # Buffer contains per SC buffer
@@ -232,6 +246,7 @@ def _tpu_sparse_dense_matmul_csr_lowering(
       api_version=1,
       backend_config=backend_config,
       skip_ffi_layout_processing=True,
+      extra_attributes={"mhlo.frontend_attributes": frontend_attrs},
   )(ctx, *operands)
   return utils.to_value_sequence(results)
 
