@@ -22,6 +22,7 @@ package(
 
 py_test(
     name = "combiner_test",
+    timeout = "short",
     srcs = ["combiner_test.py"],
     type_checking = True,
     deps = [
@@ -121,6 +122,7 @@ py_test(
 
 py_test(
     name = "serving_test",
+    timeout = "short",
     srcs = ["serving_test.py"],
     type_checking = True,
     deps = [
