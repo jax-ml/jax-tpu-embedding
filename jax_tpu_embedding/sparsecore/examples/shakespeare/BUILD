@@ -112,7 +112,7 @@ tpu_py_test(
 
 tpu_py_test(
     name = "jax_sc_shakespeare_jit_flax_nnx_test",
-    timeout = "short",
+    timeout = "moderate",
     srcs = ["jax_sc_shakespeare_jit_flax_nnx.py"],
     args = [
         "--checkpoint_dir=TEST_UNDECLARED_OUTPUTS_DIR/checkpoints",

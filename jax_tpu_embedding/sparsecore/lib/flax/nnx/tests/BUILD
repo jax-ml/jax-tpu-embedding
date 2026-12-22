@@ -62,7 +62,7 @@ tpu_py_test(
 
 tpu_py_test(
     name = "checkpoint_utils_test",
-    timeout = "short",
+    timeout = "moderate",
     srcs = ["checkpoint_utils_test.py"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/flax/nnx:checkpoint_utils",

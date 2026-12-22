@@ -172,6 +172,7 @@ py_test(
 
 cc_test(
     name = "coo_format_test",
+    timeout = "short",
     srcs = ["coo_format_test.cc"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:coo_format",
@@ -194,6 +195,7 @@ cc_test(
 
 cc_test(
     name = "partitioned_coo_tensors_test",
+    timeout = "short",
     srcs = ["partitioned_coo_tensors_test.cc"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:coo_format",
@@ -204,6 +206,7 @@ cc_test(
 
 cc_test(
     name = "minibatching_splits_test",
+    timeout = "short",
     srcs = ["minibatching_splits_test.cc"],
     deps = [
         "//jax_tpu_embedding/sparsecore/lib/core:minibatching_splits_impl",

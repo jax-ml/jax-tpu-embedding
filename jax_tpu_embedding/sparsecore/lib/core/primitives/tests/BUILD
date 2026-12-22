@@ -122,7 +122,7 @@ tpu_py_test(
 
 tpu_py_test(
     name = "sparse_dense_matmul_grad_with_adagrad_minibatching_test",
-    timeout = "short",
+    timeout = "moderate",
     srcs = [
         "sparse_dense_matmul_grad_with_adagrad_minibatching_test.py",
     ],
@@ -159,7 +159,7 @@ tpu_py_test(
 
 tpu_py_test(
     name = "sparse_dense_matmul_grad_with_sgd_test",
-    timeout = "short",
+    timeout = "moderate",
     srcs = [
         "sparse_dense_matmul_grad_with_sgd_test.py",
     ],

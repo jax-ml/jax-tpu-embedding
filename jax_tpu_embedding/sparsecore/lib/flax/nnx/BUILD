@@ -134,7 +134,7 @@ py_test(
 
 py_test(
     name = "offline_converter_unstacked_test",
-    timeout = "short",
+    timeout = "moderate",
     srcs = ["offline_converter.py"],
     args = [
         "--input_checkpoint=jax_tpu_embedding/sparsecore/examples/shakespeare/testdata/checkpoint-2x2x2.tgz",
