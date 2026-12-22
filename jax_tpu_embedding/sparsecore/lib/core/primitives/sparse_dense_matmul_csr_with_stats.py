@@ -92,10 +92,13 @@ def _tpu_sparse_dense_matmul_csr_with_stats_abstract_eval(
     # NOMUTANTS -- unused param for abstract eval.
     enable_minibatching: bool = False,
     table_name: str | None = None,
+    minibatching_mode: str = "disabled",
 ) -> list[core.ShapedArray]:
   """Abstract eval for sdmm_csr with FDO statistics and ID dropped."""
 
   del enable_minibatching, table_name
+
+  utils.validate_minibatching_mode(minibatching_mode)
 
   if num_sc_per_device <= 0:
     raise ValueError(
@@ -188,6 +191,7 @@ def _tpu_sparse_dense_matmul_csr_with_stats_lowering(
     ) = None,
     enable_minibatching: bool = False,
     table_name: str | None = None,
+    minibatching_mode: str = "disabled",
 ) -> Sequence[ir.Value]:
   """Lowering for tpu_sparse_dense_matmul_csr_with_stats."""
   # The FDO statistics and ID dropped outputs are already in `ctx.avals_out`.
@@ -261,6 +265,11 @@ def _tpu_sparse_dense_matmul_csr_with_stats_lowering(
           mlir.aval_to_ir_type(ctx.module_context, aval)
           for aval in ctx.avals_out
       ],
+      extra_attributes={
+          "mhlo.frontend_attributes": ir.DictAttr.get(
+              {"_xla_minibatching_mode": ir.StringAttr.get(minibatching_mode)}
+          )
+      },
       api_version=1,
       backend_config=backend_config,
       skip_ffi_layout_processing=True,

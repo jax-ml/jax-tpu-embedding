@@ -1331,6 +1331,7 @@ def tpu_sparse_dense_matmul_with_stats(
     enable_minibatching: bool = False,
     perform_unstacking: bool = True,
     use_activation_unstack_primitive: bool = False,
+    minibatching_mode: MinibatchingMode | str = MinibatchingMode.DISABLED,
 ) -> tuple[Nested[jax.Array], SparseDenseMatmulInputStats]:
   """Computes the sparse dense matmul and its stats on the device.
 
@@ -1372,6 +1373,8 @@ def tpu_sparse_dense_matmul_with_stats(
       the results. If False, returns raw stacked activations.
     use_activation_unstack_primitive: If True, uses the new activation unstack
       primitive. Defaults to False.
+    minibatching_mode: The minibatching mode to use. Defaults to
+      `MinibatchingMode.DISABLED`.
 
   Returns:
     A tuple of the activations, with the same structure as feature_specs, and
@@ -1415,6 +1418,10 @@ def tpu_sparse_dense_matmul_with_stats(
       sharding_strategy_to_enum(sharding_strategy).value
   )
 
+  minibatching_mode_str = minibatching_mode_to_enum(
+      minibatching_mode
+  ).name.lower()
+
   num_minibatches = _resolve_scalar_minibatches(
       preprocessed_inputs.num_minibatches
   )
@@ -1447,6 +1454,7 @@ def tpu_sparse_dense_matmul_with_stats(
         quantization_config=stacked_table.quantization_config,
         enable_minibatching=enable_minibatching,
         table_name=stacked_table.stack_name,
+        minibatching_mode=minibatching_mode_str,
     )
     # The device drops the batch on all its SparseCores at once.
     id_drop_counters[stacked_table.stack_name] = (
