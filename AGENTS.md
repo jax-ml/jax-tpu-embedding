@@ -146,7 +146,10 @@ makes.
 
 **Resolution**: Follow this structure and template:
 
-*   **Title (<= 65 characters)**: Imperative summary of the change.
+*   **Title (<= 50 characters)**: Capitalize the subject line, use the
+    imperative mood (completing "If applied, this commit will ..."), omit a
+    trailing period, keep it clear and specific, and follow it with a blank
+    line before the body.
 *   **Motivation (1-3 sentences)**: State the problem, bottleneck, or goal in
     plain English, without pasting multi-line code expressions or line numbers.
 *   **Summary (2-4 bullets)**: State the key design changes only. Do not list
