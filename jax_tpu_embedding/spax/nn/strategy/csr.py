@@ -13,9 +13,9 @@
 # limitations under the License.
 """SPAX CSR embedding lookup strategy using sparse_map_row."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import functools
-from typing import Any, override
+from typing import Any, Self, override
 
 import jax
 from jax.experimental import xla_metadata
@@ -26,7 +26,6 @@ from jax_tpu_embedding.spax.nn import combiner as combiner_lib
 from jax_tpu_embedding.spax.nn import sc_region
 from jax_tpu_embedding.spax.nn import sharding
 from jax_tpu_embedding.spax.nn.strategy import base
-from jax_tpu_embedding.spax.optimizer import base as optimizer_base
 
 # `sc_sparse_gather` and `sparse_map_row` read `row_ptrs[i]` as the END of the
 # real data in row `i`, and start row `i` at
@@ -313,12 +312,15 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         init_buf=init_buf,
     )
 
+  @classmethod
+  @override
   def partition_and_sort_ids(
-      self,
-      inputs: base.PreparedInputs,
-      vocab_size: int | None = None,
-      num_shards: int | None = None,
-      mode: sharding.ShardingMode | str = sharding.ShardingMode.MOD,
+      cls, batch: Sequence[base.PartitionInput[Self]]
+  ) -> Sequence[tuple[jax.Array, jax.Array, jax.Array, base.StrategyContext]]:
+    return [cls._partition_one(item.strategy, item) for item in batch]
+
+  def _partition_one(
+      self, item: base.PartitionInput[Self]
   ) -> tuple[jax.Array, jax.Array, jax.Array, base.StrategyContext]:
     """Stage 1: Deduplicates ids on SparseCore and derives the send metadata.
 
@@ -332,17 +334,14 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     the packed send offsets.
 
     Args:
-      inputs: Prepared CSR inputs ``(row_ptrs, indices, segment_ids, gains)``.
-      vocab_size: Unused; kept for interface compatibility.
-      num_shards: Number of table shards, i.e. CSR rows to send.
-      mode: Unused; the inputs are pre-partitioned on the host.
+      item: Prepared CSR inputs and the number of destination shards.
 
     Returns:
       The ``[rows, max_unique_ids]`` ELL table of deduplicated ids, the
       per-shard unique counts and send offsets, and the context for stage 5
       and the backward pass.
     """
-    del vocab_size, mode
+    num_shards = item.num_shards
     if self.local_batch_size is None:
       raise ValueError(
           "local_batch_size must be specified via"
@@ -355,7 +354,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
           "DedupedCsrLookupStrategy requires num_shards >= 1, got"
           f" {num_shards}."
       )
-    row_ptrs, indices, _, gains = self._unpack_csr(inputs.indices)
+    row_ptrs, indices, _, gains = self._unpack_csr(item.inputs.indices)
     num_rows = row_ptrs.shape[0]
     if num_rows < num_shards:
       raise ValueError(
@@ -547,13 +546,15 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
           f" weights into `gains` during CSR preprocessing (got {combiner!r})."
       )
 
+  @classmethod
+  @override
   def scatter_ids(
-      self,
-      send_ids: jax.Array,
-      send_counts: jax.Array | None = None,
-      send_offsets: jax.Array | None = None,
-      embedding_dim: int = 0,
-      sharded_axis: str | tuple[str, ...] = "",
+      cls, batch: Sequence[base.ScatterInput[Self]]
+  ) -> Sequence[tuple[jax.Array, base.RaggedA2ARoutingInfo]]:
+    return [cls._scatter_one(item.strategy, item) for item in batch]
+
+  def _scatter_one(
+      self, item: base.ScatterInput[Self]
   ) -> tuple[jax.Array, base.RaggedA2ARoutingInfo]:
     """Stage 2 (All-to-All): Exchanges unique counts and ids with shard owners.
 
@@ -566,18 +567,15 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     SparseCore region enclosing the pipeline.
 
     Args:
-      send_ids: `[rows, max_unique_ids]` ELL table of deduplicated ids, shard
-        `i`'s packed at the start of row `i` (from the fixed-window stage 1, the
-        rows are packed back to back instead).
-      send_counts: Number of ids sent to each shard.
-      send_offsets: Offset of each shard's ids in the flattened `send_ids`.
-      embedding_dim: Unused; kept for interface compatibility.
-      sharded_axis: Sharding mesh axis name(s).
+      item: Deduplicated IDs, send counts and offsets, and mesh axes.
 
     Returns:
       The ids received from all shards and the routing metadata for stages 3-4.
     """
-    del embedding_dim
+    send_ids = item.send_ids
+    send_counts = item.send_counts
+    send_offsets = item.send_offsets
+    sharded_axis = item.sharded_axis
     if send_counts is None or send_offsets is None:
       raise ValueError(
           f"{type(self).__name__}.scatter_ids requires `send_counts` and"
@@ -668,29 +666,28 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     )
     return received_ids, routing_info
 
+  @classmethod
+  @override
   def gather_vectors(
-      self,
-      table: jax.Array,
-      received_ids: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
+      cls, batch: Sequence[base.GatherInput[Self]]
+  ) -> Sequence[jax.Array]:
+    return [cls._gather_one(item.strategy, item) for item in batch]
+
+  def _gather_one(self, item: base.GatherInput[Self]) -> jax.Array:
     """Stage 3: Local SparseCore sparse gather on the shard owner.
 
     Stage 2 hands back a genuine CSR layout, so the gather is a single
     `sc_sparse_gather` over the row pointers, producing a row-packed output.
 
     Args:
-      table: Local embedding table shard of shape `[rows, dim]`.
-      received_ids: Ids received from all sources, laid out in CSR order.
-      routing_info: Routing metadata from `scatter_ids`; its receive offsets and
-        counts define the CSR row pointers.
-      combiner: Unused; kept for interface compatibility.
+      item: Table shard, received IDs and their CSR routing metadata.
 
     Returns:
       The gathered vectors of shape `[received_ids.shape[0], dim]`.
     """
-    del combiner
+    table = item.table
+    received_ids = item.received_ids
+    routing_info = item.routing_info
     if routing_info is None:
       raise ValueError(
           f"{type(self).__name__}.gather_vectors requires `routing_info` from"
@@ -745,25 +742,27 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         received_ids,
     )
 
+  @classmethod
+  @override
   def exchange_vectors(
-      self,
-      gathered_vectors: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      sharded_axis: str | tuple[str, ...] = "",
-  ) -> jax.Array:
+      cls, batch: Sequence[base.ExchangeInput[Self]]
+  ) -> Sequence[jax.Array]:
+    return [cls._exchange_one(item.strategy, item) for item in batch]
+
+  def _exchange_one(self, item: base.ExchangeInput[Self]) -> jax.Array:
     """Stage 4 (All-to-All): Routes gathered vectors back to origin devices.
 
     `sc_sparse_gather` packs its output, so each shard's vectors are sent from
     their packed start offset and land packed in row order on the origin device.
 
     Args:
-      gathered_vectors: Stage 3 output, packed row-by-row.
-      routing_info: Routing metadata from `scatter_ids`.
-      sharded_axis: Sharding mesh axis name(s).
+      item: Gathered vectors, routing metadata and mesh axes.
 
     Returns:
       The returned vectors, packed row-by-row on the origin device.
     """
+    gathered_vectors = item.vectors
+    routing_info = item.routing_info
     if routing_info is None:
       raise ValueError(
           f"{type(self).__name__}.exchange_vectors requires `routing_info`"
@@ -788,7 +787,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         recv_counts,
         base.require(routing_info, "to_origin_output_offsets"),
         send_counts,
-        sharded_axis=sharded_axis,
+        sharded_axis=item.sharded_axis,
     )
 
   @override
@@ -810,22 +809,23 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     """Wraps backward pipeline in a single fused SparseCore computation."""
     return self.wrap_forward(backward_fn)
 
+  @classmethod
+  @override
   def reduce_vectors(
-      self,
-      returned_vectors: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-      table_dtype: jax.typing.DTypeLike | None = None,
-  ) -> jax.Array:
+      cls, batch: Sequence[base.ReduceInput[Self]]
+  ) -> Sequence[jax.Array]:
+    return [cls._reduce_one(item.strategy, item) for item in batch]
+
+  def _reduce_one(self, item: base.ReduceInput[Self]) -> jax.Array:
     """Stage 5: Sorts by sample id, gathers by `rev_idx`, scales and pools."""
+    returned_vectors = item.returned_vectors
+    context = item.context
     # Sort `(segment_ids, rev_idx, gains)` by sample id, gather unique vectors,
     # scale by `gains`, and scatter-add into `init_buf`. Padding (`pad_value`)
     # sorts last and is skipped by `sc_gather` / `sc_scatter`.
-    del table_dtype
-    self._check_combiner(combiner)
+    self._check_combiner(item.combiner)
     assert self.local_batch_size is not None
-    _, _, segment_ids, _ = self._unpack_csr(inputs.indices)
+    _, _, segment_ids, _ = self._unpack_csr(item.inputs.indices)
     # Sort by sample id so the pooling scatter uses sorted indices.
     key_bitwidth = _sort_key_bitwidth(self.local_batch_size - 1, self.pad_value)
     sorted_segment_ids, sorted_rev_idx, sorted_gains = (
@@ -846,28 +846,31 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
         returned_vectors, sorted_rev_idx, pad_value=self.pad_value
     )
     return primitives.sc_scatter(
-        base.require(inputs, "init_buf"),
+        base.require(item.inputs, "init_buf"),
         sorted_segment_ids,
         vectors * jax.lax.broadcast_in_dim(sorted_gains, vectors.shape, (0,)),
         indices_are_sorted=True,
         pad_value=self.pad_value,
     )
 
+  @classmethod
+  @override
   def local_gradient_reduction(
-      self,
-      grad_output: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
+      cls, batch: Sequence[base.GradientInput[Self]]
+  ) -> Sequence[jax.Array]:
+    return [cls._local_gradient_one(item.strategy, item) for item in batch]
+
+  def _local_gradient_one(self, item: base.GradientInput[Self]) -> jax.Array:
     """Backward Stage 5: Reduces the scaled gradients per distinct id."""
+    grad_output = item.grad_output
+    context = item.context
     # Transpose of `reduce_vectors`: sort `(rev_idx, segment_ids, gains)` by
     # global reverse index, gather upstream gradients, scale by `gains`, and
     # scatter-add into the compact unique layout (row `i` starts at the sum of
     # previous rows' unique counts). Padding (`pad_value`) sorts last and is
     # skipped by `sc_gather` / `sc_scatter`.
-    self._check_combiner(combiner)
-    _, _, segment_ids, gains = self._unpack_csr(inputs.indices)
+    self._check_combiner(item.combiner)
+    _, _, segment_ids, gains = self._unpack_csr(item.inputs.indices)
     num_shards = base.require(context, "send_counts").shape[0]
     # Same capacity as the stage 4 return buffer (`num_local_elements`).
     num_unique_slots = num_shards * self._max_unique_ids()
@@ -980,11 +983,15 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     )
     return received_gradients, sorted_ids, sorted_iota
 
+  @classmethod
+  @override
   def exchange_gradient_vectors(
-      self,
-      grad_vectors: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      sharded_axis: str | tuple[str, ...] = "",
+      cls, batch: Sequence[base.ExchangeInput[Self]]
+  ) -> Sequence[tuple[jax.Array, jax.Array]]:
+    return [cls._exchange_gradients_one(item.strategy, item) for item in batch]
+
+  def _exchange_gradients_one(
+      self, item: base.ExchangeInput[Self]
   ) -> tuple[jax.Array, jax.Array]:
     """Backward Stage 4: Routes gradients to shard owners and reduces them.
 
@@ -997,14 +1004,14 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     optimizer once.
 
     Args:
-      grad_vectors: `local_gradient_reduction` output, compact unique layout.
-      routing_info: Routing metadata from `scatter_ids`.
-      sharded_axis: Sharding mesh axis name(s).
+      item: Compact gradients, routing metadata and mesh axes.
 
     Returns:
       The reduced gradients, one row per distinct id received, and the
       distinct ids (local table rows) sorted ascending, `pad_value` after them.
     """
+    grad_vectors = item.vectors
+    routing_info = item.routing_info
     if routing_info is None:
       return grad_vectors, jnp.arange(grad_vectors.shape[0])
 
@@ -1017,7 +1024,7 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
       return grad_vectors, received_ids
 
     received_gradients, sorted_ids, sorted_iota = self._send_and_sort_gradients(
-        grad_vectors, routing_info, sharded_axis
+        grad_vectors, routing_info, item.sharded_axis
     )
     return self._dedup_and_accumulate(
         received_gradients, sorted_ids, sorted_iota
@@ -1077,35 +1084,19 @@ class DedupedCsrLookupStrategy(base.LookupStrategy):
     )
     return accumulated_gradients, unique_ids
 
+  @classmethod
   @override
   def fused_scatter_and_optimizer_update(
-      self,
-      table: jax.Array,
-      opt_state: Any,
-      scatter_indices: jax.Array,
-      grad_vectors: jax.Array,
-      optimizer: optimizer_base.FusedOptimizer,
-  ) -> tuple[jax.Array, Any]:
-    """Backward Stage 3: Optimizer update of the rows in `scatter_indices`.
-
-    `scatter_indices` are the deduplicated ids from `exchange_gradient_vectors`,
-    padded with `pad_value`, which the optimizer's SparseCore gathers and
-    scatters skip.
-
-    Args:
-      table: This device's table shard.
-      opt_state: Optimizer state for `table`.
-      scatter_indices: Local table rows to update, `pad_value` at padding.
-      grad_vectors: Their accumulated gradients.
-      optimizer: The optimizer applying the update.
-
-    Returns:
-      The updated table and optimizer state.
-    """
-    return optimizer.apply_sparse_update(
-        table,
-        opt_state,
-        scatter_indices,
-        grad_vectors,
-        pad_value=self.pad_value,
-    )
+      cls, batch: Sequence[base.UpdateInput[Self]]
+  ) -> Sequence[tuple[jax.Array, Any]]:
+    """Skips the padding sentinel from each table's deduplicated IDs."""
+    return [
+        item.optimizer.apply_sparse_update(
+            item.table,
+            item.opt_state,
+            item.scatter_indices,
+            item.grad_vectors,
+            pad_value=item.strategy.pad_value,
+        )
+        for item in batch
+    ]

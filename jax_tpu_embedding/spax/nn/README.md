@@ -16,16 +16,17 @@ distributed SPMD (`mesh` + `sharding`) execution, and execute in three phases:
         `strategy.prepare_forward(indices, embedding_dim=..., dtype=...)` to
         normalize raw caller inputs into a `PreparedInputs` PyTree dataclass and
         pre-allocate the destination pooling buffer (`init_buf`) on TensorCore.
-    *   In `nn.apply_and_update`, calls `optimizer.prepare_step(opt_state)` and
-        `strategy.prepare_backward(indices, grad_output=..., opt_state=...)` to
-        normalize inputs and run optional TensorCore pre-step work.
+    *   In `nn.apply_and_update`, calls `optimizer.prepare_step(opt_state)` for
+        each table. Only tables without forward residuals need
+        `strategy.prepare_backward(indices, grad_output=..., opt_state=...)`.
 2.  **Phase 2 — Fused SparseCore Execution (`compute_type="tpu_embedding"`)**:
     *   Wraps the entire single- or multi-table execution (`_sc_lookup` /
         `_sc_step`) in a single
         `@xla_metadata_call(compute_type="tpu_embedding", inlineable="false")`
-        region. Strategies coordinate nested wrapping via
-        `strategy.wrap_forward` / `strategy.wrap_backward` and
-        `sc_region.sc_region()`.
+        region. In both passes, SPAX traces each stage for all participating
+        tables before starting the next stage. The built-in strategies still
+        compute each table's results independently. Batching stage calls does
+        not fuse the tables into a single kernel.
     *   **Forward (`_run_forward_stages`)**:
         1.  `partition_and_sort_ids`: Maps global IDs to shard-local IDs and
             computes per-shard send counts/offsets and `StrategyContext`.
@@ -45,10 +46,9 @@ distributed SPMD (`mesh` + `sharding`) execution, and execute in three phases:
             `[batch_size, embedding_dim]` activations via
             `primitives.sc_scatter`.
     *   **Backward (`_run_backward_stages`)**:
-        1.  Reuses `(prepared_inputs, routing_info, ctx)` from `residuals` when
-            passed to `nn.apply_and_update(..., residuals=residuals)`, or
-            recomputes `partition_and_sort_ids` and `scatter_ids` from
-            `indices` when `residuals` is `None`.
+        1.  Reuses `(prepared_inputs, routing_info, ctx)` from `residuals`.
+            Only tables without residuals rerun `partition_and_sort_ids` and
+            `scatter_ids`.
         2.  `local_gradient_reduction` (Stage 5\*): Unpools upstream
             `grad_output` `[batch_size, embedding_dim]` into per-lookup gradient
             vectors.
@@ -359,30 +359,62 @@ defined in [`strategy/base.py`](strategy/base.py):
 
 ### Methods to Override
 
-| Method                                                                                                 | Runs On                      | Purpose                                                                                                              |
-| :----------------------------------------------------------------------------------------------------- | :--------------------------- | :------------------------------------------------------------------------------------------------------------------- |
-| `prepare_forward(self, inputs, *, embedding_dim=None, dtype=None) -> PreparedInputs`                   | TensorCore (before SC fwd)   | Normalizes raw caller `inputs` into `PreparedInputs` and pre-allocates `init_buf`.                                   |
-| `prepare_backward(self, inputs, *, grad_output=None, opt_state=None) -> PreparedInputs`                | TensorCore (before SC bwd)   | Normalizes raw caller `inputs` for backward stages and runs optional TensorCore pre-step hooks.                      |
-| `wrap_forward(self, forward_fn)` / `wrap_backward(self, backward_fn)`                                  | Trace time                   | Optional wrappers around the 5-stage forward / backward pipeline (e.g., `xla_metadata_call` and `sc_region`).        |
-| `partition_and_sort_ids(self, inputs, vocab_size=None, num_shards=None, mode=ShardingMode.MOD)`        | SparseCore (Stage 1 & Bwd 1) | Returns `(send_ids, send_counts, send_offsets, context)`.                                                            |
-| `scatter_ids(self, send_ids, send_counts=None, send_offsets=None, embedding_dim=0, sharded_axis="")`   | SparseCore (Stage 2 & Bwd 2) | Exchanges IDs across shards; returns `(received_ids, routing_info)`.                                                 |
-| `gather_vectors(self, table, received_ids, routing_info=None, combiner=Combiner.SUM)`                  | SparseCore (Stage 3)         | Gathers `[num_local_elements, embedding_dim]` vectors from `table`.                                                  |
-| `exchange_vectors(self, gathered_vectors, routing_info=None, sharded_axis="")`                         | SparseCore (Stage 4)         | Routes gathered vectors back to origin shards.                                                                       |
-| `reduce_vectors(self, returned_vectors, inputs, context, combiner=Combiner.SUM, table_dtype=None)`     | SparseCore (Stage 5)         | Pools `returned_vectors` into `[batch_size, embedding_dim]` activations.                                             |
-| `post_forward(self, activations, inputs, combiner=Combiner.SUM)`                                       | TensorCore (after SC fwd)    | Optional TensorCore post-processing on pooled activations (e.g., combiner scaling).                                  |
-| `local_gradient_reduction(self, grad_output, inputs, context, combiner=Combiner.SUM)`                  | SparseCore (Bwd Stage 5\*)   | Unpools `grad_output` `[batch_size, embedding_dim]` into `[num_local_elements, embedding_dim]` per-lookup gradients. |
-| `exchange_gradient_vectors(self, grad_vectors, routing_info=None, sharded_axis="")`                    | SparseCore (Bwd Stage 4\*)   | Routes gradients back to shard owners; returns `(routed_grads, routed_indices)`.                                     |
-| `fused_scatter_and_optimizer_update(self, table, opt_state, scatter_indices, grad_vectors, optimizer)` | SparseCore (Bwd Stage 3\*)   | Applies in-place sparse optimizer update; returns `(new_table, new_opt_state)`.                                      |
+Preparation, postprocessing, and pipeline wrappers are **per-table instance
+methods**. If a wrapper returns a different callable, SPAX runs each table's
+pipeline separately for that pass. To customize a stage across tables, override
+its class method instead.
+
+| Instance method | Purpose |
+| :-- | :-- |
+| `prepare_forward(self, inputs, *, embedding_dim=None, dtype=None)` | Normalize inputs and allocate `init_buf` on TensorCore. |
+| `prepare_backward(self, inputs, *, grad_output=None, opt_state=None)` | Prepare inputs on TensorCore when forward residuals are unavailable. |
+| `post_forward(self, activations, inputs, combiner=Combiner.SUM)` | Process pooled activations on TensorCore. |
+| `wrap_forward(self, forward_fn)` / `wrap_backward(self, backward_fn)` | Wrap a table's full pipeline at trace time. |
+
+Each **SparseCore stage** is a `@classmethod` that takes `cls` and `batch`.
+SPAX groups adjacent tables of the same concrete strategy class in PyTree leaf
+order. For example, `[dense, dense, ragged, dense]` gives three calls per
+forward stage, with batch sizes 2, 1, and 1.
+
+Each batch is a sequence of immutable `nn.strategy` records, one per table.
+Read each table's settings from `item.strategy`; shapes and settings can differ
+within a batch. Return one result per record in the same order. If your override
+requires matching shapes, check them first and fall back to the inherited stage
+(e.g., `super().gather_vectors(batch)`) when they differ.
+
+| Class method | Record in `batch` | Result per table |
+| :-- | :-- | :-- |
+| `partition_and_sort_ids` | `PartitionInput` | `(send_ids, send_counts, send_offsets, context)` |
+| `scatter_ids` | `ScatterInput` | `(received_ids, routing_info)` |
+| `gather_vectors` | `GatherInput` | Gathered vectors |
+| `exchange_vectors` | `ExchangeInput` | Vectors returned to the requesting shard |
+| `reduce_vectors` | `ReduceInput` | Pooled activations |
+| `local_gradient_reduction` | `GradientInput` | Per-lookup gradients |
+| `exchange_gradient_vectors` | `ExchangeInput` | `(routed_grads, routed_indices)` |
+| `fused_scatter_and_optimizer_update` | `UpdateInput` | `(new_table, new_opt_state)` |
+
+Both exchange stages read `item.vectors`. For a direct call with one table,
+pass a one-element sequence and unpack the single result:
+
+```python
+strategy = nn.strategy.DenseLookupStrategy()
+received_ids = jnp.array([0, 1], dtype=jnp.int32)
+(vectors,) = strategy.gather_vectors([
+    nn.strategy.GatherInput(strategy, table, received_ids),
+])
+```
 
 ### End-to-End Example: Custom Weighted Strategy
 
-The example below defines a custom `WeightedDenseLookupStrategy` that accepts a
-`(indices, gains)` tuple of 2D `[batch_size, valency]` arrays, scales each
-gathered vector by its per-lookup weight in `reduce_vectors` and
-`local_gradient_reduction`, and runs both `nn.lookup` and `nn.apply_and_update`:
+`WeightedDenseLookupStrategy` takes `(indices, gains)`, both shaped
+`[batch_size, valency]`. It keeps each table's gains in input order, weights
+vectors before pooling, and applies the same weights to per-lookup gradients
+before routing them back to the shard owners.
 
 ```python
-from typing import Any
+from collections.abc import Sequence
+from typing import Self, override
+
 import jax
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import nn
@@ -393,18 +425,7 @@ from jax_tpu_embedding.spax import primitives
 class WeightedDenseLookupStrategy(nn.strategy.DenseLookupStrategy):
   """Custom strategy for 2D dense indices with per-lookup float gains."""
 
-  def _unpack_weighted(
-      self, inputs: jax.Array | tuple[jax.Array, ...]
-  ) -> tuple[tuple[jax.Array, jax.Array], jax.Array, int]:
-    if not isinstance(inputs, (tuple, list)) or len(inputs) != 2:
-      raise TypeError("Expected (indices, gains) tuple of 2D arrays.")
-    raw_indices, raw_gains = inputs
-    batch_size, valency = raw_indices.shape
-    flat_indices = raw_indices.reshape(-1)
-    flat_gains = raw_gains.reshape(-1)
-    segment_ids = jnp.repeat(jnp.arange(batch_size, dtype=jnp.int32), valency)
-    return (flat_indices, flat_gains), segment_ids, batch_size
-
+  @override
   def prepare_forward(
       self,
       inputs: jax.Array | tuple[jax.Array, ...] | nn.strategy.PreparedInputs,
@@ -414,103 +435,98 @@ class WeightedDenseLookupStrategy(nn.strategy.DenseLookupStrategy):
   ) -> nn.strategy.PreparedInputs:
     if isinstance(inputs, nn.strategy.PreparedInputs):
       return inputs
-    indices, segment_ids, batch_size = self._unpack_weighted(inputs)
+    if not isinstance(inputs, (tuple, list)) or len(inputs) != 2:
+      raise TypeError("Expected an (indices, gains) pair.")
+    indices, gains = inputs
+    if indices.ndim != 2 or indices.shape != gains.shape:
+      raise ValueError("Expected matching 2D indices and gains.")
+    batch_size, valency = indices.shape
+    segment_ids = jnp.repeat(jnp.arange(batch_size, dtype=jnp.int32), valency)
     init_buf = None
     if embedding_dim is not None and dtype is not None and batch_size > 0:
       init_buf = jnp.zeros((batch_size, embedding_dim), dtype=dtype)
     return nn.strategy.PreparedInputs(
-        indices=indices,
+        indices=(indices.reshape(-1), gains.reshape(-1)),
         segment_ids=segment_ids,
         init_buf=init_buf,
     )
 
+  @override
   def prepare_backward(
       self,
       inputs: jax.Array | tuple[jax.Array, ...] | nn.strategy.PreparedInputs,
       *,
       grad_output: jax.Array | None = None,
-      opt_state: Any = None,
+      opt_state: object = None,
   ) -> nn.strategy.PreparedInputs:
     del grad_output, opt_state
-    if isinstance(inputs, nn.strategy.PreparedInputs):
-      return inputs
-    indices, segment_ids, _ = self._unpack_weighted(inputs)
-    return nn.strategy.PreparedInputs(
-        indices=indices,
-        segment_ids=segment_ids,
-    )
+    # Without embedding_dim and dtype, preparation skips the pooling buffer.
+    return self.prepare_forward(inputs)
 
+  @classmethod
+  @override
   def partition_and_sort_ids(
-      self,
-      inputs: nn.strategy.PreparedInputs,
-      vocab_size: int | None = None,
-      num_shards: int | None = None,
-      mode: nn.ShardingMode | str = nn.ShardingMode.MOD,
-  ) -> tuple[jax.Array, jax.Array, jax.Array, nn.strategy.StrategyContext]:
-    if not isinstance(inputs.indices, tuple):
-      raise TypeError("Expected prepared (flat_indices, flat_gains) tuple.")
-    flat_indices, flat_gains = inputs.indices
-    sorted_local_ids, send_counts, send_offsets, sort_idx = (
-        nn.partition_and_sort_ids(
-            flat_indices,
-            vocab_size=vocab_size,
-            num_shards=num_shards,
-            mode=mode,
-        )
-    )
-    context = nn.strategy.StrategyContext(
-        sort_idx=sort_idx,
-        gains=flat_gains,
-    )
-    return sorted_local_ids, send_counts, send_offsets, context
+      cls, batch: Sequence[nn.strategy.PartitionInput[Self]]
+  ) -> Sequence[
+      tuple[jax.Array, jax.Array, jax.Array, nn.strategy.StrategyContext]
+  ]:
+    results = []
+    for item in batch:
+      if not isinstance(item.inputs.indices, tuple):
+        raise TypeError("Expected prepared (flat_indices, flat_gains).")
+      indices, gains = item.inputs.indices
+      ids, counts, offsets, sort_idx = nn.partition_and_sort_ids(
+          indices,
+          vocab_size=item.vocab_size,
+          num_shards=item.num_shards,
+          mode=item.mode,
+      )
+      context = nn.strategy.StrategyContext(sort_idx=sort_idx, gains=gains)
+      results.append((ids, counts, offsets, context))
+    return results
 
+  @classmethod
+  @override
   def reduce_vectors(
-      self,
-      returned_vectors: jax.Array,
-      inputs: nn.strategy.PreparedInputs,
-      context: nn.strategy.StrategyContext,
-      combiner: nn.Combiner | str = nn.Combiner.SUM,
-      table_dtype: jax.typing.DTypeLike | None = None,
-  ) -> jax.Array:
-    del table_dtype
-    if context.sort_idx is not None:
-      inv_sort_idx = jnp.argsort(context.sort_idx)
-      returned_vectors = primitives.sc_gather(returned_vectors, inv_sort_idx)
+      cls, batch: Sequence[nn.strategy.ReduceInput[Self]]
+  ) -> Sequence[jax.Array]:
+    results = []
+    for item in batch:
+      vectors = item.returned_vectors
+      if item.context.sort_idx is not None:
+        # Restore input order before matching each vector to its gain.
+        inv_sort_idx = jnp.argsort(item.context.sort_idx)
+        vectors = primitives.sc_gather(vectors, inv_sort_idx)
+      gains = nn.strategy.require(item.context, "gains").astype(vectors.dtype)
+      init_buf = nn.strategy.require(item.inputs, "init_buf")
+      segment_ids = nn.strategy.require(item.inputs, "segment_ids")
+      valency = segment_ids.shape[0] // max(init_buf.shape[0], 1)
+      acts = primitives.sc_scatter(
+          init_buf,
+          segment_ids,
+          vectors * gains[:, None],
+          indices_are_sorted=True,
+      )
+      results.append(acts / nn.get_combiner_scale(item.combiner, valency))
+    return results
 
-    gains = nn.strategy.require(context, "gains").astype(returned_vectors.dtype)
-    weighted_vectors = returned_vectors * gains[:, None]
-
-    init_buf = nn.strategy.require(inputs, "init_buf")
-    segment_ids = nn.strategy.require(inputs, "segment_ids")
-    valency = segment_ids.shape[0] // max(init_buf.shape[0], 1)
-    acts = primitives.sc_scatter(
-        init_buf,
-        segment_ids,
-        weighted_vectors,
-        indices_are_sorted=True,
-    )
-    return acts / nn.get_combiner_scale(combiner, valency)
-
+  @classmethod
+  @override
   def local_gradient_reduction(
-      self,
-      grad_output: jax.Array,
-      inputs: nn.strategy.PreparedInputs,
-      context: nn.strategy.StrategyContext,
-      combiner: nn.Combiner | str = nn.Combiner.SUM,
-  ) -> jax.Array:
-    segment_ids = nn.strategy.require(inputs, "segment_ids")
-    valency = segment_ids.shape[0] // max(grad_output.shape[0], 1)
-    scale = nn.get_combiner_scale(combiner, valency)
-    # Gather directly from `grad_output`, then apply per-lookup weights and
-    # combiner scaling.
-    grad_vectors = primitives.sc_gather(grad_output, segment_ids)
-
-    gains = nn.strategy.require(context, "gains").astype(grad_vectors.dtype)
-    grad_vectors = grad_vectors * (gains[:, None] / scale)
-
-    if context.sort_idx is not None:
-      return primitives.sc_gather(grad_vectors, context.sort_idx)
-    return grad_vectors
+      cls, batch: Sequence[nn.strategy.GradientInput[Self]]
+  ) -> Sequence[jax.Array]:
+    results = []
+    for item in batch:
+      segment_ids = nn.strategy.require(item.inputs, "segment_ids")
+      valency = segment_ids.shape[0] // max(item.grad_output.shape[0], 1)
+      scale = nn.get_combiner_scale(item.combiner, valency)
+      grads = primitives.sc_gather(item.grad_output, segment_ids)
+      gains = nn.strategy.require(item.context, "gains").astype(grads.dtype)
+      grads = grads * (gains[:, None] / scale)
+      if item.context.sort_idx is not None:
+        grads = primitives.sc_gather(grads, item.context.sort_idx)
+      results.append(grads)
+    return results
 ```
 
 You can then pass `WeightedDenseLookupStrategy()` directly into `nn.lookup` and

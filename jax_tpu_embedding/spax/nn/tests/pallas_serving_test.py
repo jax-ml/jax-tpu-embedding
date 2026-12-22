@@ -333,7 +333,10 @@ class PallasServingTest(parameterized.TestCase):
           strategy=nn.strategy.PallasServingLookupStrategy(vocab_size=16),
       )
     with self.assertRaisesRegex(ValueError, "sharded"):
-      strat.partition_and_sort_ids(strat.prepare_forward(ids), num_shards=2)
+      prep = strat.prepare_forward(ids)
+      strat.partition_and_sort_ids(
+          [nn.strategy.PartitionInput(strat, prep, num_shards=2)]
+      )
     with self.assertRaises(NotImplementedError):
       nn.apply_and_update(
           table,

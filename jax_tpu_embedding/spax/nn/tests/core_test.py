@@ -13,7 +13,8 @@
 # limitations under the License.
 """Unit tests for SPAX unified core API."""
 
-from typing import Any, cast, override
+from collections.abc import Callable, Sequence
+from typing import Any, Self, cast, override
 
 from absl.testing import absltest
 import jax
@@ -378,6 +379,196 @@ class CoreTest(absltest.TestCase):
     np.testing.assert_allclose(new_table, expected_table, rtol=1e-5)
     self.assertTrue(called)
 
+  def test_multi_table_traces_stages_in_order_with_partial_residuals(self):
+    calls = []
+
+    def record(stage, batch):
+      names = ",".join(item.strategy.name for item in batch)
+      calls.append(f"{stage}:{names}")
+
+    class RecordingStrategy(nn.strategy.DenseLookupStrategy):
+
+      def __init__(self, name):
+        self.name = name
+
+      @classmethod
+      @override
+      def partition_and_sort_ids(
+          cls, batch: Sequence[nn.strategy.PartitionInput[Self]]
+      ):
+        record("partition", batch)
+        return super().partition_and_sort_ids(batch)
+
+      @classmethod
+      @override
+      def scatter_ids(cls, batch: Sequence[nn.strategy.ScatterInput[Self]]):
+        record("scatter", batch)
+        return super().scatter_ids(batch)
+
+      @classmethod
+      @override
+      def gather_vectors(cls, batch: Sequence[nn.strategy.GatherInput[Self]]):
+        record("gather", batch)
+        return super().gather_vectors(batch)
+
+      @classmethod
+      @override
+      def exchange_vectors(
+          cls, batch: Sequence[nn.strategy.ExchangeInput[Self]]
+      ):
+        record("exchange", batch)
+        return super().exchange_vectors(batch)
+
+      @classmethod
+      @override
+      def reduce_vectors(cls, batch: Sequence[nn.strategy.ReduceInput[Self]]):
+        record("pool", batch)
+        return super().reduce_vectors(batch)
+
+      @classmethod
+      @override
+      def local_gradient_reduction(
+          cls, batch: Sequence[nn.strategy.GradientInput[Self]]
+      ):
+        record("unpool", batch)
+        return super().local_gradient_reduction(batch)
+
+      @classmethod
+      @override
+      def exchange_gradient_vectors(
+          cls, batch: Sequence[nn.strategy.ExchangeInput[Self]]
+      ):
+        record("gradients", batch)
+        return super().exchange_gradient_vectors(batch)
+
+      @classmethod
+      @override
+      def fused_scatter_and_optimizer_update(
+          cls, batch: Sequence[nn.strategy.UpdateInput[Self]]
+      ):
+        record("update", batch)
+        return super().fused_scatter_and_optimizer_update(batch)
+
+    class OtherStrategy(RecordingStrategy):
+      """Uses the same stage implementations but starts a separate batch."""
+
+    tables = {
+        "a": jnp.array([[1.0], [2.0], [3.0]]),
+        "b": jnp.array([[10.0], [20.0], [30.0]]),
+        "c": jnp.array([[100.0, 101.0], [200.0, 201.0], [300.0, 301.0]]),
+    }
+    indices = {
+        "a": jnp.array([[0, 2]]),
+        "b": jnp.array([[0, 1]]),
+        "c": jnp.array([[1, 2]]),
+    }
+    strategies = {
+        "a": RecordingStrategy("a"),
+        "b": RecordingStrategy("b"),
+        "c": OtherStrategy("c"),
+    }
+    sgd = optimizer.SGD(learning_rate=0.5)
+    adagrad = optimizer.AdaGrad(learning_rate=1.0)
+
+    acts, residuals = nn.lookup(tables, indices, strategy=strategies)
+    # Keep only the middle table's routing and recompute both neighbors.
+    residuals["a"] = residuals["c"] = None
+    updated, states = nn.apply_and_update(
+        tables,
+        {"a": None, "b": adagrad.init(tables["b"]), "c": None},
+        grad_output={
+            "a": jnp.array([[2.0]]),
+            "b": jnp.array([[4.0]]),
+            "c": jnp.array([[6.0, 8.0]]),
+        },
+        indices={"a": indices["a"], "b": None, "c": indices["c"]},
+        residuals=residuals,
+        strategy=strategies,
+        optimizer={"a": sgd, "b": adagrad, "c": sgd},
+    )
+
+    self.assertEqual(
+        calls,
+        """
+        partition:a,b partition:c
+        scatter:a,b scatter:c
+        gather:a,b gather:c
+        exchange:a,b exchange:c
+        pool:a,b pool:c
+        partition:a partition:c
+        scatter:a scatter:c
+        unpool:a,b unpool:c
+        gradients:a,b gradients:c
+        update:a,b update:c
+        """.split(),
+    )
+    np.testing.assert_array_equal(acts["a"], [[4.0]])
+    np.testing.assert_array_equal(acts["b"], [[30.0]])
+    np.testing.assert_array_equal(acts["c"], [[500.0, 502.0]])
+    np.testing.assert_array_equal(updated["a"], [[0.0], [2.0], [2.0]])
+    # AdaGrad accumulates 4² on each active row and subtracts 4 / sqrt(16).
+    np.testing.assert_allclose(updated["b"], [[9.0], [19.0], [30.0]])
+    np.testing.assert_array_equal(states["b"], [[16.0], [16.0], [0.0]])
+    np.testing.assert_array_equal(
+        updated["c"], [[100.0, 101.0], [197.0, 197.0], [297.0, 297.0]]
+    )
+
+  def test_multi_table_rejects_incomplete_stage_results(self):
+    class IncompleteStrategy(nn.strategy.DenseLookupStrategy):
+
+      @classmethod
+      @override
+      def gather_vectors(cls, batch: Sequence[nn.strategy.GatherInput[Self]]):
+        return super().gather_vectors(batch[:1])
+
+    with self.assertRaisesRegex(ValueError, "IncompleteStrategy.*one result"):
+      nn.lookup(
+          (jnp.ones((2, 1)), jnp.ones((3, 1))),
+          (jnp.array([0]), jnp.array([1])),
+          strategy=IncompleteStrategy(),
+      )
+
+  def test_multi_table_custom_wrappers_only_affect_their_table(self):
+    class ScaledStrategy(nn.strategy.DenseLookupStrategy):
+
+      @override
+      def wrap_forward(self, forward_fn: Callable[..., Any]):
+        def _wrapped(*args, **kwargs):
+          acts, residuals = forward_fn(*args, **kwargs)
+          return acts * 2, residuals
+
+        return _wrapped
+
+      @override
+      def wrap_backward(self, backward_fn: Callable[..., Any]):
+        def _wrapped(table, opt_state, grad_output, *args, **kwargs):
+          return backward_fn(table, opt_state, grad_output * 2, *args, **kwargs)
+
+        return _wrapped
+
+    table = jnp.array([[1.0], [2.0]])
+    tables = (table, {"scaled": table})
+    indices = (jnp.array([0]), {"scaled": jnp.array([1])})
+    strategies = (
+        nn.strategy.DenseLookupStrategy(),
+        {"scaled": ScaledStrategy()},
+    )
+
+    acts, residuals = nn.lookup(tables, indices, strategy=strategies)
+    updated, _ = nn.apply_and_update(
+        tables,
+        (None, {"scaled": None}),
+        grad_output=acts,
+        residuals=residuals,
+        strategy=strategies,
+        optimizer=optimizer.SGD(learning_rate=0.25),
+    )
+
+    np.testing.assert_array_equal(acts[0], [[1.0]])
+    np.testing.assert_array_equal(acts[1]["scaled"], [[4.0]])
+    np.testing.assert_array_equal(updated[0], [[0.75], [2.0]])
+    np.testing.assert_array_equal(updated[1]["scaled"], [[1.0], [0.0]])
+
   def test_multi_table_lookup_and_apply_fused_in_single_computation(self):
     tables = {
         "t1": jnp.array(
@@ -492,15 +683,19 @@ class CoreTest(absltest.TestCase):
         stage_calls["prepare_backward"] += 1
         return super().prepare_backward(*args, **kwargs)
 
+      @classmethod
       @override
-      def partition_and_sort_ids(self, *args, **kwargs):
-        stage_calls["partition"] += 1
-        return super().partition_and_sort_ids(*args, **kwargs)
+      def partition_and_sort_ids(
+          cls, batch: Sequence[nn.strategy.PartitionInput[Self]]
+      ):
+        stage_calls["partition"] += len(batch)
+        return super().partition_and_sort_ids(batch)
 
+      @classmethod
       @override
-      def scatter_ids(self, *args, **kwargs):
-        stage_calls["scatter"] += 1
-        return super().scatter_ids(*args, **kwargs)
+      def scatter_ids(cls, batch: Sequence[nn.strategy.ScatterInput[Self]]):
+        stage_calls["scatter"] += len(batch)
+        return super().scatter_ids(batch)
 
     strat = CountingStrategy()
     table = jnp.array(
