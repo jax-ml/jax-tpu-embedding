@@ -79,9 +79,11 @@ def _tpu_sparse_dense_matmul_grad_with_adagrad_momentum_abstract_eval(
     min_value: float | None = None,
     max_value: float | None = None,
     table_name: str | None = None,
+    minibatching_mode: str = "disabled",
 ) -> tuple[core.ShapedArray, core.ShapedArray, core.ShapedArray]:
   """Abstract eval for sparse_dense_matmul_adagrad_momentum."""
   del enable_minibatching, table_name
+  utils.validate_minibatching_mode(minibatching_mode)
 
   utils.validate_abstract_eval_params(
       lhs_row_pointers,
@@ -149,6 +151,7 @@ def _tpu_sparse_dense_matmul_grad_with_adagrad_momentum_lowering(
     min_value: float | None = None,
     max_value: float | None = None,
     table_name: str | None = None,
+    minibatching_mode: str = "disabled",
 ) -> Tuple[Sequence[ir.Value], Sequence[ir.Value], Sequence[ir.Value]]:
   """Lowering for sparse_dense_matmul_grad_with_adagrad_momentum."""
   sdmm_config = {
@@ -300,6 +303,11 @@ def _tpu_sparse_dense_matmul_grad_with_adagrad_momentum_lowering(
       ],
       backend_config=backend_config,
       called_computations=[optimizer_update_computation_name],
+      extra_attributes={
+          "mhlo.frontend_attributes": ir.DictAttr.get(
+              {"_xla_minibatching_mode": ir.StringAttr.get(minibatching_mode)}
+          )
+      },
       skip_ffi_layout_processing=True,
       api_version=1,
   )(ctx, *operands)
