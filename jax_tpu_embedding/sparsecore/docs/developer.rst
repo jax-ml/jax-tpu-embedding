@@ -33,7 +33,10 @@ To build the wheel locally using your system's Bazel installation:
    # Build wheel for a specific Python version
    HERMETIC_PYTHON_VERSION=3.13 ./tools/local_build_wheel.sh
 
-This will generate the wheel files in the ``dist/`` directory.
+   # Build wheel for free-threaded Python 3.14 (experimental)
+   HERMETIC_PYTHON_VERSION=3.14-ft ./tools/local_build_wheel.sh
+
+This will generate the wheel file in the ``dist/`` directory. For ``3.14-ft``, the script enables ``--@rules_python//python/config_settings:py_freethreaded=yes`` automatically (``docker_build_wheel.sh`` forwards ``HERMETIC_PYTHON_VERSION`` to the same script).
 
 Option B: Docker Build (Recommended for releases)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -66,6 +69,13 @@ You can run the unit tests using Bazel:
    # Run a specific test
    bazel test //jax_tpu_embedding/sparsecore/lib/nn/tests:embedding_spec_test
 
+   # Run CPU tests for free-threaded Python 3.14 (experimental)
+   bazel test \
+     --repo_env=HERMETIC_PYTHON_VERSION=3.14-ft \
+     --@rules_python//python/config_settings:py_freethreaded=yes \
+     --test_tag_filters=-requires-tpu \
+     //jax_tpu_embedding/sparsecore/...
+
 .. note::
    Some tests might require access to TPU hardware and will be skipped or fail if run in a CPU-only environment.
 
@@ -82,3 +92,6 @@ To update these dependencies:
     .. code-block:: bash
 
        bazel run //third_party/py:requirements.update --repo_env=HERMETIC_PYTHON_VERSION=3.12
+
+.. note::
+   Free-threaded Python 3.14 uses ``requirements_lock_3_14_ft.txt`` together with ``constraints_3_14_ft.txt`` (pinning ``orbax-checkpoint < 0.12.9``). ``requirements.update`` and ``requirements.test`` cannot currently resolve ``google-benchmark``'s source distribution under ``3.14-ft`` because ``py_limited_api`` is unsupported on free-threaded CPython.

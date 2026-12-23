@@ -101,6 +101,29 @@ To install a specific nightly dev release version, pin the exact version specifi
      --extra-index-url https://us-python.pkg.dev/ml-oss-artifacts-published/jax-tpu-embedding-public-nightly-artifacts-registry/simple/ \
      jax-tpu-embedding==0.2.0.devYYYYMMDD
 
+.. _free-threaded-python:
+
+Free-threaded Python (experimental)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Support for free-threaded Python 3.14 (``cp314t`` Linux ``x86_64`` wheels) is
+currently **experimental** (available starting in nightly build
+``0.3.0.dev20261223``). Expect rough edges as the ecosystem matures. On a default
+install, ``flax`` currently pulls ``orbax-checkpoint >= 0.12.9``, whose transitive
+``google-crc32c`` and ``grpcio`` dependencies do not publish ``cp314t`` wheels yet
+and trigger source builds. Until they do, constrain ``orbax-checkpoint`` so all
+dependencies install from wheels without blocking unrelated source-only packages:
+
+.. code-block:: sh
+
+   # From PyPI (once a release including cp314t wheels is published)
+   pip install jax-tpu-embedding 'orbax-checkpoint<0.12.9'
+
+   # From the nightly registry
+   pip install --pre \
+     --extra-index-url https://us-python.pkg.dev/ml-oss-artifacts-published/jax-tpu-embedding-public-nightly-artifacts-registry/simple/ \
+     jax-tpu-embedding 'orbax-checkpoint<0.12.9'
+
 Building from Source
 ^^^^^^^^^^^^^^^^^^^^
 

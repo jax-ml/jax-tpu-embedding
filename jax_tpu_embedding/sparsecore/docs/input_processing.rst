@@ -21,6 +21,14 @@ and :func:`tpu_sparse_dense_matmul_grad` functions.
 
     The resultant preprocess input arrays are instances of :func:`numpy.ndarray`.
 
+.. note::
+
+    Dense 2D NumPy feature and weight arrays passed to
+    :func:`preprocess_sparse_dense_matmul_input` must have contiguous rows
+    (for example, C-contiguous arrays or row-strided / column-prefix slices);
+    non-contiguous rows raise ``ValueError`` (convert with
+    :func:`numpy.ascontiguousarray` if needed).
+
 If you have an input that looks similar to
 `tf.SparseTensor <http://www.tensorflow.org/api_docs/python/tf/sparse/SparseTensor>`__
 you can use :func:`preprocess_sparse_dense_matmul_input_from_sparse_tensor`.
