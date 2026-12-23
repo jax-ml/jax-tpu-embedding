@@ -1,0 +1,177 @@
+name: 'Build and test CPU'
+description: 'Builds, tests, and packages jax-tpu-embedding on CPU with optional Actions cache and wheel smoke testing.'
+
+inputs:
+  python-version:
+    description: 'Hermetic Python version (for example, 3.12 or 3.14-ft).'
+    required: true
+  setup-python:
+    description: 'Whether to run actions/setup-python, upgrade pip tooling, and install Bazelisk.'
+    required: false
+    default: 'false'
+  use-actions-cache:
+    description: 'Whether to restore and save /__w/.cache/bazel via actions/cache (requires actions: write on save).'
+    required: false
+    default: 'false'
+  bazel-flags:
+    description: 'Optional whitespace-separated extra flags passed to bazel build/test/run.'
+    required: false
+    default: ''
+  extra-test-args:
+    description: 'Optional whitespace-separated target patterns appended after "-- //..." in bazel test.'
+    required: false
+    default: ''
+  smoke-test-abi-tag:
+    description: 'When non-empty, smoke-tests the single built wheel matching *-<abi-tag>-*.whl.'
+    required: false
+    default: ''
+  smoke-test-python-repo:
+    description: 'External Bazel repo name holding the interpreter for smoke testing (for example, python_3_14_host).'
+    required: false
+    default: ''
+  require-gil-disabled:
+    description: 'Whether to pass --require-gil-disabled to tools/smoke_test_wheel.py.'
+    required: false
+    default: 'false'
+
+runs:
+  using: 'composite'
+  steps:
+    - if: inputs.setup-python == 'true'
+      name: Set up Python ${{ inputs.python-version }}
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - if: inputs.setup-python == 'true'
+      name: Display Python version
+      shell: bash
+      run: python -c "import sys; print(sys.version)"
+
+    - if: inputs.setup-python == 'true'
+      name: Install dependencies
+      shell: bash
+      run: |
+        python -m pip install --upgrade --root-user-action=ignore pip setuptools wheel
+        bash tools/install_bazelisk.sh
+
+    # Fallback keys are deliberately confined to the `bazel-py<version>-`
+    # namespace. A broader `bazel-` prefix also matches the TPU workflow's
+    # `bazel-tpu-*` caches, and restoring one of those over a CPU output base
+    # forces a full ~2.8k action rebuild of protoc, gRPC, Abseil and the
+    # pybind11 extensions.
+    - if: inputs.use-actions-cache == 'true' && github.event_name == 'pull_request'
+      name: Mount bazel cache (pull-request)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: "/__w/.cache/bazel"
+        key: bazel-py${{ inputs.python-version }}-${{ github.base_ref }}-${{ github.event.pull_request.base.sha }}
+        restore-keys: |
+          bazel-py${{ inputs.python-version }}-${{ github.base_ref }}
+          bazel-py${{ inputs.python-version }}-
+
+    - if: inputs.use-actions-cache == 'true' && github.event_name != 'pull_request'
+      name: Mount bazel cache (main)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: "/__w/.cache/bazel"
+        key: bazel-py${{ inputs.python-version }}-${{ github.ref_name }}-${{ github.event.before }}
+        restore-keys: |
+          bazel-py${{ inputs.python-version }}-${{ github.ref_name }}
+          bazel-py${{ inputs.python-version }}-
+
+    - name: Build all targets (Python ${{ inputs.python-version }})
+      shell: bash
+      env:
+        HERMETIC_PYTHON_VERSION: ${{ inputs.python-version }}
+        BAZEL_FLAGS: ${{ inputs.bazel-flags }}
+      run: |
+        set -euo pipefail
+        bazel_flags=()
+        if [[ -n "$BAZEL_FLAGS" ]]; then
+          read -r -a bazel_flags <<< "$BAZEL_FLAGS"
+        fi
+        bazel build --config=public_cache ${bazel_flags[@]+"${bazel_flags[@]}"} //...
+
+    - name: Run CPU tests (Python ${{ inputs.python-version }})
+      shell: bash
+      env:
+        HERMETIC_PYTHON_VERSION: ${{ inputs.python-version }}
+        BAZEL_FLAGS: ${{ inputs.bazel-flags }}
+        EXTRA_TEST_ARGS: ${{ inputs.extra-test-args }}
+      run: |
+        set -euo pipefail
+        bazel_flags=()
+        if [[ -n "$BAZEL_FLAGS" ]]; then
+          read -r -a bazel_flags <<< "$BAZEL_FLAGS"
+        fi
+        extra_test_args=()
+        if [[ -n "$EXTRA_TEST_ARGS" ]]; then
+          read -r -a extra_test_args <<< "$EXTRA_TEST_ARGS"
+        fi
+        bazel test --config=public_cache \
+          ${bazel_flags[@]+"${bazel_flags[@]}"} \
+          --build_tests_only \
+          --test_tag_filters=-requires-tpu \
+          --test_output=errors \
+          --keep_going \
+          -- //... ${extra_test_args[@]+"${extra_test_args[@]}"}
+
+    # Run after tests and invoke //tools:build_wheel directly with identical
+    # Bazel flags rather than tools/local_build_wheel.sh, which passes
+    # --repo_env and discards Bazel's local analysis cache.
+    - name: Build wheel (Python ${{ inputs.python-version }})
+      shell: bash
+      env:
+        HERMETIC_PYTHON_VERSION: ${{ inputs.python-version }}
+        BAZEL_FLAGS: ${{ inputs.bazel-flags }}
+      run: |
+        set -euo pipefail
+        bazel_flags=()
+        if [[ -n "$BAZEL_FLAGS" ]]; then
+          read -r -a bazel_flags <<< "$BAZEL_FLAGS"
+        fi
+        mkdir -p "$PWD/dist"
+        rm -f "$PWD/dist"/*.whl
+        bazel run --config=public_cache \
+          ${bazel_flags[@]+"${bazel_flags[@]}"} \
+          //tools:build_wheel -- --output_dir="$PWD/dist"
+        ls -la "$PWD/dist"
+
+    - if: inputs.smoke-test-abi-tag != ''
+      name: Smoke-test wheel (Python ${{ inputs.python-version }})
+      shell: bash
+      env:
+        HERMETIC_PYTHON_VERSION: ${{ inputs.python-version }}
+        SMOKE_TEST_ABI_TAG: ${{ inputs.smoke-test-abi-tag }}
+        SMOKE_TEST_PYTHON_REPO: ${{ inputs.smoke-test-python-repo }}
+        REQUIRE_GIL_DISABLED: ${{ inputs.require-gil-disabled }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$SMOKE_TEST_PYTHON_REPO" =~ ^[A-Za-z0-9._-]+$ || "$SMOKE_TEST_PYTHON_REPO" == "." || "$SMOKE_TEST_PYTHON_REPO" == ".." ]]; then
+          echo "::error::smoke-test-python-repo must be a single Bazel external repository name."
+          exit 1
+        fi
+        smoke_python="$(bazel info output_base)/external/${SMOKE_TEST_PYTHON_REPO}/python"
+        smoke_args=(
+          --dist-dir="$PWD/dist"
+          --abi-tag="$SMOKE_TEST_ABI_TAG"
+        )
+        if [[ "$REQUIRE_GIL_DISABLED" == "true" ]]; then
+          smoke_args+=(--require-gil-disabled)
+        fi
+        "$smoke_python" tools/smoke_test_wheel.py "${smoke_args[@]}"
+
+    - if: inputs.use-actions-cache == 'true'
+      name: Check disk space
+      shell: bash
+      run: |
+        df -h --total
+        du -sh /__w/.cache/bazel
+
+    - if: inputs.use-actions-cache == 'true' && github.event_name != 'pull_request'
+      name: Save bazel cache (main)
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: "/__w/.cache/bazel"
+        key: bazel-py${{ inputs.python-version }}-${{ github.ref_name }}-${{ github.sha }}
