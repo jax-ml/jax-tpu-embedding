@@ -11,7 +11,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("//third_party/bazel/python:pytype.bzl", "py_library")
 
 # copybara:uncomment load("//tools/build_defs/testing:bzl_library.bzl", "bzl_library")
@@ -29,25 +28,16 @@ package_group(
     ],
 )
 
-# Sets the version suffix for the package, e.g. dev20250321-805775f.
-string_flag(
-    name = "version_suffix",
-    build_setting_default = "",
-)
-
-# Sets the git commit for the package, e.g. 805775fcb5f9272e4c52dce751b00cf7f70364f2.
-string_flag(
-    name = "git_commit",
-    build_setting_default = "",
-)
-
+# Keep version_suffix and git_commit empty at build time so target-config hashes
+# stay identical across builds; OSS wheel builds stamp version.py at runtime via
+# //tools:build_wheel from version.py.in.
 configure_file(
     name = "version",
-    flag_substitutions = {
-        "VERSION_SUFFIX": ":version_suffix",
-        "GIT_COMMIT": ":git_commit",
-    },
     output = "version.py",
+    substitutions = {
+        "VERSION_SUFFIX": "",
+        "GIT_COMMIT": "",
+    },
     template = "version.py.in",
 )
 
@@ -63,6 +53,8 @@ py_library(
         "//jax_tpu_embedding/sparsecore/utils",  # buildcleaner: keep
     ],
 )
+
+exports_files(srcs = ["version.py.in"])
 
 # copybara:uncomment_begin(internal)
 # exports_files(srcs = ["METADATA"])
