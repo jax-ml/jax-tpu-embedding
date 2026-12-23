@@ -53,6 +53,9 @@ common:linux --repo_env=SYSROOT_DIST=linux_glibc_2_31
 common:linux --@rules_ml_toolchain//common:stdlib=libc++
 common:linux --@rules_ml_toolchain//common:static_libcxx=True
 build:linux --config=posix
+# Keep host PATH and ambient env vars out of Linux action keys so remote cache
+# entries transfer across CI environments (matches build:windows).
+build:linux --incompatible_strict_action_env=true
 build:linux --copt=-Wno-unknown-warning-option
 
 # Workaround for gcc 10+ warnings related to upb.

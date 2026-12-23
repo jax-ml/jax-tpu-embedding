@@ -13,9 +13,14 @@ permissions:
   contents: read      # Lets the job check out your code
   actions: write      # Lets the job write (save) the cache
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build-and-test-cpu:
     runs-on: linux-x86-n4-16
+    timeout-minutes: 90
     container: us-docker.pkg.dev/ml-oss-artifacts-published/ml-public-container/ml-build:latest@sha256:b2c17f237085d2c4da3934d5b1a3e0c776e032a1e6720050d4fd64b99384e449 # ratchet:us-docker.pkg.dev/ml-oss-artifacts-published/ml-public-container/ml-build:latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -95,6 +100,7 @@ jobs:
 
   build-and-test-cpu-314-ft:
     runs-on: linux-x86-n4-16
+    timeout-minutes: 90
     container: us-docker.pkg.dev/ml-oss-artifacts-published/ml-public-container/ml-build:latest@sha256:b2c17f237085d2c4da3934d5b1a3e0c776e032a1e6720050d4fd64b99384e449 # ratchet:us-docker.pkg.dev/ml-oss-artifacts-published/ml-public-container/ml-build:latest
     permissions:
       contents: read
@@ -120,14 +126,6 @@ jobs:
             --@rules_python//python/config_settings:py_freethreaded=yes \
             //...
 
-      - name: Build cp314t wheel
-        run: |
-          JTE_HERMETIC_PYTHON_VERSION=3.14-ft \
-          JTE_BAZEL_OPTS="--config=public_cache" \
-          JTE_WHEEL_OUTDIR="$PWD/dist" \
-          bash tools/local_build_wheel.sh
-          ls -la "$PWD/dist"/*-cp314-cp314t-*.whl
-
       - name: Run CPU tests (Python 3.14t)
         run: |
           export HERMETIC_PYTHON_VERSION=3.14-ft
@@ -139,3 +137,26 @@ jobs:
             --keep_going \
             -- //... \
             -//third_party/py:requirements.test
+
+      # Run after tests and invoke //tools:build_wheel directly with identical
+      # Bazel flags (matching build-and-test-cpu) rather than
+      # tools/local_build_wheel.sh, which adds --repo_env and version/commit
+      # string_flags and discards Bazel's analysis cache.
+      - name: Build cp314t wheel
+        run: |
+          export HERMETIC_PYTHON_VERSION=3.14-ft
+          mkdir -p "$PWD/dist"
+          rm -f "$PWD/dist"/*.whl
+          bazel run --config=public_cache \
+            --@rules_python//python/config_settings:py_freethreaded=yes \
+            //tools:build_wheel -- --output_dir="$PWD/dist"
+          ls -la "$PWD/dist"/*-cp314-cp314t-*.whl
+
+      - name: Smoke-test cp314t wheel
+        run: |
+          export HERMETIC_PYTHON_VERSION=3.14-ft
+          py314t="$(bazel info output_base)/external/python_3_14_host/python"
+          "$py314t" tools/smoke_test_wheel.py \
+            --dist-dir="$PWD/dist" \
+            --abi-tag=cp314-cp314t \
+            --require-gil-disabled
