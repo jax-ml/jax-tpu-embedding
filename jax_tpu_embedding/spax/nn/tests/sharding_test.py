@@ -79,6 +79,20 @@ class ShardingTest(parameterized.TestCase):
     np.testing.assert_array_equal(send_counts, [4])
     np.testing.assert_array_equal(send_offsets, [0])
 
+  def test_round_up(self):
+    self.assertEqual(sharding.round_up(0, 8), 0)
+    self.assertEqual(sharding.round_up(3, 8), 8)
+    self.assertEqual(sharding.round_up(8, 8), 8)
+    self.assertEqual(sharding.round_up(5, 1), 5)
+    np.testing.assert_array_equal(
+        sharding.round_up(np.array([0, 1, 8, 9], dtype=np.int32), 8),
+        np.array([0, 8, 8, 16], dtype=np.int32),
+    )
+    np.testing.assert_array_equal(
+        sharding.round_up(jnp.array([0, 1, 8, 9], dtype=jnp.int32), 8),
+        np.array([0, 8, 8, 16], dtype=np.int32),
+    )
+
   def test_resolve_mesh_context_none(self):
     vocab_axis, replicate_axes, input_spec = sharding.resolve_mesh_context(
         None, None

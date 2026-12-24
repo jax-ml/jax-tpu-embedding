@@ -73,6 +73,7 @@ py_library(
         "//jax_tpu_embedding/spax/optimizer:base",
         "//jax_tpu_embedding/spax/primitives",
         pypi_requirement("jax"),
+        pypi_requirement("numpy"),
     ],
 )
 

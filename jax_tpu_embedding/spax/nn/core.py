@@ -15,7 +15,7 @@
 
 from collections.abc import Mapping, Sequence
 import dataclasses
-from typing import Any
+from typing import Any, Literal, overload
 
 import jax
 from jax.experimental import xla_metadata
@@ -31,6 +31,8 @@ from jax_tpu_embedding.spax.optimizer import base as optimizer_base
 type PyTree[T] = T | Mapping[str, PyTree[T]] | Sequence[PyTree[T]]
 type TableSharding = PartitionSpec | str | tuple[str, ...] | None
 type OptState = PyTree[jax.Array | None]
+type _LookupInputs = jax.Array | tuple[jax.Array | None, ...]
+type _TrainInputs = jax.Array | tuple[jax.Array, ...]
 
 
 def _bound_axes(axis_names: tuple[str, ...]) -> tuple[str, ...]:
@@ -215,18 +217,45 @@ def _to_table_partition_spec(sharding_spec: TableSharding) -> PartitionSpec:
   return sharding_spec
 
 
-def _broadcast_per_table(
+@overload
+def _broadcast_per_table[ValueT](
     tables: PyTree[jax.Array],
-    value: Any,
-    expected_type: type[Any] | tuple[type[Any], ...],
+    value: PyTree[ValueT],
+    expected_type: type[ValueT] | tuple[type[ValueT], ...],
+    name: str,
+    *,
+    is_single: bool,
+    allow_none: Literal[False] = False,
+) -> PyTree[ValueT]:
+  ...
+
+
+@overload
+def _broadcast_per_table[ValueT](
+    tables: PyTree[jax.Array],
+    value: PyTree[ValueT | None],
+    expected_type: type[ValueT] | tuple[type[ValueT], ...],
+    name: str,
+    *,
+    is_single: bool,
+    allow_none: Literal[True],
+) -> PyTree[ValueT | None]:
+  ...
+
+
+def _broadcast_per_table[ValueT](
+    tables: PyTree[jax.Array],
+    value: PyTree[ValueT | None],
+    expected_type: type[ValueT] | tuple[type[ValueT], ...],
     name: str,
     *,
     is_single: bool,
     allow_none: bool = False,
-) -> Any:
+) -> PyTree[ValueT | None]:
   """Validates and broadcasts a singleton or per-table PyTree configuration."""
   if (allow_none and value is None) or isinstance(value, expected_type):
-    return jax.tree.map(lambda _: value, tables)
+    broadcasted: PyTree[ValueT | None] = jax.tree.map(lambda _: value, tables)
+    return broadcasted
   type_name = (
       expected_type.__name__
       if isinstance(expected_type, type)
@@ -237,7 +266,7 @@ def _broadcast_per_table(
         f"{name} must be an instance of {type_name}, got {type(value)}"
     )
 
-  def _check(leaf: Any) -> None:
+  def _check(leaf: object) -> None:
     if not ((allow_none and leaf is None) or isinstance(leaf, expected_type)):
       raise TypeError(
           f"{name} must be an instance of {type_name}, got {type(leaf)}"
@@ -260,16 +289,23 @@ def _get_vocab_sizes(
     tables: PyTree[jax.Array],
 ) -> PyTree[int]:
   """Validates table shapes and returns per-table vocabulary sizes."""
-  return jax.tree.map(_vocab_size, tables)
+  vocab_sizes: PyTree[int] = jax.tree.map(_vocab_size, tables)
+  return vocab_sizes
 
 
 def _resolve_table_sharding_context(
     tables: PyTree[jax.Array],
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None,
-    sharding: PyTree[Any] | None,
+    sharding: PyTree[TableSharding],
     *,
     is_single: bool,
-) -> tuple[Any, Any, Any, Any, bool]:
+) -> tuple[
+    PyTree[TableSharding],
+    PyTree[str | tuple[str, ...]],
+    PyTree[tuple[str, ...]],
+    PyTree[int],
+    bool,
+]:
   """Resolves per-table sharding axes, replica axes, and shard counts.
 
   A single table always receives `sharding` as-is, so a bare tuple of mesh
@@ -338,11 +374,15 @@ def _resolve_table_sharding_context(
 
 def _build_shard_map_specs(
     tables: PyTree[jax.Array],
-    query_indices: Any,
+    query_indices: PyTree[_LookupInputs | None],
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh,
-    table_shardings: Any,
-    sharded_axes: Any,
-) -> tuple[Any, Any, Any]:
+    table_shardings: PyTree[TableSharding],
+    sharded_axes: PyTree[str | tuple[str, ...]],
+) -> tuple[
+    PyTree[PartitionSpec],
+    PyTree[PartitionSpec | None],
+    PyTree[PartitionSpec],
+]:
   """Builds (table_specs, index_specs, activation_specs) for shard_map."""
   table_specs = jax.tree.map(
       lambda _, spec: _to_table_partition_spec(spec),
@@ -369,20 +409,22 @@ def _build_shard_map_specs(
 
 def _residual_specs(
     tables: PyTree[jax.Array],
-    activation_specs: Any,
-    residuals: Any = None,
-) -> Any:
+    activation_specs: PyTree[PartitionSpec],
+    residuals: PyTree[strategy_lib.Residuals | None] = None,
+) -> PyTree[PartitionSpec | None]:
   """Builds per-table shard_map specs for forward residuals."""
   if residuals is None:
-    return jax.tree.map(
+    specs: PyTree[PartitionSpec | None] = jax.tree.map(
         lambda _, spec: PartitionSpec(spec[0]), tables, activation_specs
     )
-  return jax.tree.map(
+    return specs
+  specs = jax.tree.map(
       lambda _, spec, res: None if res is None else PartitionSpec(spec[0]),
       tables,
       activation_specs,
       residuals,
   )
+  return specs
 
 
 def _validate_quantization_config(
@@ -400,7 +442,7 @@ def _validate_quantization_config(
 
 def lookup[TableTree: PyTree[jax.Array]](
     table: TableTree,
-    indices: Any,
+    indices: PyTree[_LookupInputs],
     *,
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
     sharding: PyTree[TableSharding] = None,
@@ -623,7 +665,7 @@ def lookup[TableTree: PyTree[jax.Array]](
 
 def _prepare_backward_and_residuals(
     _,
-    query_idx: Any,
+    query_idx: _TrainInputs | None,
     table_residual: strategy_lib.Residuals | None,
     table_grad: jax.Array,
     table_opt_state: OptState,
@@ -662,7 +704,7 @@ def apply_and_update[TableTree: PyTree[jax.Array], OptStateT: OptState](
     opt_state: OptStateT,
     *,
     grad_output: PyTree[jax.Array],
-    indices: Any = None,
+    indices: PyTree[_TrainInputs] | None = None,
     residuals: PyTree[strategy_lib.Residuals] | None = None,
     optimizer: PyTree[optimizer_base.FusedOptimizer],
     mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh | None = None,
@@ -929,7 +971,7 @@ def _build_serving_indices(
     table_gains: jax.Array | None,
     table_row_lengths: jax.Array | None,
     table_row_splits: jax.Array | None,
-) -> Any:
+) -> jax.Array | tuple[jax.Array | None, ...]:
   """Packs per-table serving inputs into the tuple format expected by `ServingLookupStrategy`."""
   if table_row_splits is not None and table_row_lengths is not None:
     raise ValueError("row_lengths and row_splits are mutually exclusive.")
