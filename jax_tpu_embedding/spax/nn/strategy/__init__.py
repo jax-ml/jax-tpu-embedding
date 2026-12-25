@@ -13,12 +13,20 @@
 # limitations under the License.
 """SPAX 5-stage decomposition interfaces and strategy implementations."""
 
+from jax_tpu_embedding.spax.nn.strategy.base import ExchangeInput
+from jax_tpu_embedding.spax.nn.strategy.base import GatherInput
+from jax_tpu_embedding.spax.nn.strategy.base import GradientInput
 from jax_tpu_embedding.spax.nn.strategy.base import LookupStrategy
+from jax_tpu_embedding.spax.nn.strategy.base import PartitionInput
 from jax_tpu_embedding.spax.nn.strategy.base import PreparedInputs
 from jax_tpu_embedding.spax.nn.strategy.base import RaggedA2ARoutingInfo
+from jax_tpu_embedding.spax.nn.strategy.base import ReduceInput
 from jax_tpu_embedding.spax.nn.strategy.base import require
 from jax_tpu_embedding.spax.nn.strategy.base import Residuals
+from jax_tpu_embedding.spax.nn.strategy.base import ScatterInput
+from jax_tpu_embedding.spax.nn.strategy.base import StageInput
 from jax_tpu_embedding.spax.nn.strategy.base import StrategyContext
+from jax_tpu_embedding.spax.nn.strategy.base import UpdateInput
 from jax_tpu_embedding.spax.nn.strategy.csr import DedupedCsrLookupStrategy
 from jax_tpu_embedding.spax.nn.strategy.dense import DenseLookupStrategy
 from jax_tpu_embedding.spax.nn.strategy.pallas_serving import PallasServingLookupStrategy
@@ -30,15 +38,23 @@ from jax_tpu_embedding.spax.nn.strategy.serving import ServingLookupStrategy
 __all__ = [
     "DedupedCsrLookupStrategy",
     "DenseLookupStrategy",
+    "ExchangeInput",
+    "GatherInput",
+    "GradientInput",
     "LookupStrategy",
     "OobPolicy",
     "PadMode",
     "PallasServingLookupStrategy",
+    "PartitionInput",
     "PreparedInputs",
     "RaggedA2ARoutingInfo",
     "RaggedLookupStrategy",
+    "ReduceInput",
     "Residuals",
+    "ScatterInput",
     "ServingLookupStrategy",
+    "StageInput",
     "StrategyContext",
+    "UpdateInput",
     "require",
 ]

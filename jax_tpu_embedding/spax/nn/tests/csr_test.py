@@ -37,12 +37,12 @@ class DedupedCsrLookupStrategyTest(parameterized.TestCase):
     with self.assertRaisesRegex(
         ValueError, "local_batch_size must be specified"
     ):
-      strat.partition_and_sort_ids(
-          strat.prepare_forward((row_ptrs, indices, segment_ids, gains)),
-          vocab_size=4,
-          num_shards=2,
-          mode=sharding.ShardingMode.MOD,
-      )
+      prep = strat.prepare_forward((row_ptrs, indices, segment_ids, gains))
+      strat.partition_and_sort_ids([
+          strategy.PartitionInput(
+              strat, prep, 4, num_shards=2, mode=sharding.ShardingMode.MOD
+          )
+      ])
 
   def test_invalid_num_shards_raises(self):
     strat = strategy.DedupedCsrLookupStrategy(local_batch_size=2)
@@ -53,12 +53,11 @@ class DedupedCsrLookupStrategyTest(parameterized.TestCase):
     prep = strat.prepare_forward((row_ptrs, indices, segment_ids, gains))
 
     with self.assertRaisesRegex(ValueError, "requires num_shards >= 1"):
-      strat.partition_and_sort_ids(
-          prep,
-          vocab_size=4,
-          num_shards=0,
-          mode=sharding.ShardingMode.MOD,
-      )
+      strat.partition_and_sort_ids([
+          strategy.PartitionInput(
+              strat, prep, 4, num_shards=0, mode=sharding.ShardingMode.MOD
+          )
+      ])
 
   @parameterized.named_parameters(
       (
@@ -81,12 +80,11 @@ class DedupedCsrLookupStrategyTest(parameterized.TestCase):
     prep = strat.prepare_forward((row_ptrs, indices, segment_ids, gains))
 
     with self.assertRaisesRegex(ValueError, expected_regex):
-      strat.partition_and_sort_ids(
-          prep,
-          vocab_size=4,
-          num_shards=2,
-          mode=sharding.ShardingMode.MOD,
-      )
+      strat.partition_and_sort_ids([
+          strategy.PartitionInput(
+              strat, prep, 4, num_shards=2, mode=sharding.ShardingMode.MOD
+          )
+      ])
 
   @parameterized.named_parameters(
       ("rounds_up_to_8", 3, 8),
@@ -132,12 +130,10 @@ class DedupedCsrLookupStrategyTest(parameterized.TestCase):
     scatter_indices = jnp.array([0, 99], dtype=jnp.int32)
     grads = jnp.ones((2, 8), dtype=jnp.float32)
 
-    self.assertEqual(
-        strat.fused_scatter_and_optimizer_update(
-            table, None, scatter_indices, grads, opt
-        ),
-        ("table", "state"),
+    (result,) = strat.fused_scatter_and_optimizer_update(
+        [strategy.UpdateInput(strat, table, None, scatter_indices, grads, opt)]
     )
+    self.assertEqual(result, ("table", "state"))
     opt.apply_sparse_update.assert_called_once_with(
         table, None, scatter_indices, grads, pad_value=99
     )
