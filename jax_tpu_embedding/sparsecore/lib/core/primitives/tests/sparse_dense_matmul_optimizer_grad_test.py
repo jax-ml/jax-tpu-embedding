@@ -11,12 +11,14 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import functools
 from typing import override
 from unittest import mock
 
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
+from jax.extend.mlir import ir
 import jax.numpy as jnp
 from jax_tpu_embedding.sparsecore.lib.core import input_preprocessing
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_optimizer_grad
@@ -1257,6 +1259,101 @@ class SparseDenseMatmulGradWithOptimizerTest(parameterized.TestCase):
 
     np.testing.assert_allclose(updated_table, expected_table, atol=1e-5)
     np.testing.assert_allclose(updated_accumulator, expected_accum, atol=1e-5)
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="default",
+          minibatching_mode=None,
+          enable_minibatching=False,
+          expected_mode="disabled",
+      ),
+      dict(
+          testcase_name="disabled",
+          minibatching_mode="disabled",
+          enable_minibatching=False,
+          expected_mode="disabled",
+      ),
+      dict(
+          testcase_name="host",
+          minibatching_mode="host",
+          enable_minibatching=True,
+          expected_mode="host",
+      ),
+      dict(
+          testcase_name="device",
+          minibatching_mode="device",
+          enable_minibatching=True,
+          expected_mode="device",
+      ),
+  )
+  def test_sc_emb_backward_pass_lowering_has_minibatching_mode(
+      self,
+      minibatching_mode: str | None,
+      enable_minibatching: bool,
+      expected_mode: str,
+  ):
+    ids = jax.ShapeDtypeStruct((16,), jnp.int32)
+    gains = jax.ShapeDtypeStruct((16,), jnp.float32)
+    table = jax.ShapeDtypeStruct((self.vocab_size, self.emb_size), jnp.float32)
+    grad = jax.ShapeDtypeStruct((self.batch_size, self.emb_size), jnp.float32)
+    row_aval = jax.ShapeDtypeStruct((1, self.emb_size), jnp.float32)
+    stablehlo = (
+        jax.jit(lambda g, t, lr: t - lr * g)
+        .lower(row_aval, row_aval, row_aval)
+        .as_text(dialect="stablehlo")
+    )
+    bind_kwargs: dict[str, int | str | bool] = {
+        "num_hyperparameters": 1,
+        "stablehlo": stablehlo,
+        "max_ids_per_partition": 16,
+        "max_unique_ids_per_partition": 16,
+        "enable_minibatching": enable_minibatching,
+    }
+    if minibatching_mode is not None:
+      bind_kwargs["minibatching_mode"] = minibatching_mode
+    lowered = jax.jit(
+        functools.partial(
+            sparse_dense_matmul_optimizer_grad.tpu_sparse_dense_matmul_optimizer_grad_primitive.bind,
+            **bind_kwargs,
+        )
+    ).lower(ids, ids, ids, gains, np.int32(1), grad, np.float32(0.01), table)
+    module = lowered.compiler_ir()
+    self.assertIsNotNone(module)
+    with module.context:
+      custom_calls = []
+      for func in module.body.operations:
+        for op in func.regions[0].blocks[0].operations:
+          if op.operation.name == "stablehlo.custom_call":
+            custom_calls.append(op)
+      self.assertLen(custom_calls, 1)
+      frontend_attrs = ir.DictAttr(
+          custom_calls[0].attributes["mhlo.frontend_attributes"]
+      )
+      mode = ir.StringAttr(frontend_attrs["_xla_minibatching_mode"]).value
+    self.assertEqual(mode, expected_mode)
+
+  def test_sc_emb_backward_pass_invalid_minibatching_mode(self):
+    ids = jax.ShapeDtypeStruct((16,), jnp.int32)
+    gains = jax.ShapeDtypeStruct((16,), jnp.float32)
+    table = jax.ShapeDtypeStruct((self.vocab_size, self.emb_size), jnp.float32)
+    grad = jax.ShapeDtypeStruct((self.batch_size, self.emb_size), jnp.float32)
+    row_aval = jax.ShapeDtypeStruct((1, self.emb_size), jnp.float32)
+    stablehlo = (
+        jax.jit(lambda g, t, lr: t - lr * g)
+        .lower(row_aval, row_aval, row_aval)
+        .as_text(dialect="stablehlo")
+    )
+    with self.assertRaisesRegex(ValueError, "minibatching_mode must be one of"):
+      jax.jit(
+          functools.partial(
+              sparse_dense_matmul_optimizer_grad.tpu_sparse_dense_matmul_optimizer_grad_primitive.bind,
+              num_hyperparameters=1,
+              stablehlo=stablehlo,
+              max_ids_per_partition=16,
+              max_unique_ids_per_partition=16,
+              minibatching_mode="invalid",
+          )
+      ).lower(ids, ids, ids, gains, np.int32(1), grad, np.float32(0.01), table)
 
 
 if __name__ == "__main__":

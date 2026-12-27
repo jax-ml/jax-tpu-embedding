@@ -1609,6 +1609,7 @@ def tpu_sparse_dense_matmul_grad(
     embedding_var_limits: (
         Mapping[str, tuple[None | float, None | float]] | None
     ) = None,
+    minibatching_mode: MinibatchingMode | str = MinibatchingMode.DISABLED,
 ) -> Mapping[str, EmbeddingVariables]:
   """Computes the updated embedding variables based on the activation gradients.
 
@@ -1632,6 +1633,8 @@ def tpu_sparse_dense_matmul_grad(
       primitive.
     embedding_var_limits: The minimum and maximum values of the embedding table.
       If None, no bounds are applied.
+    minibatching_mode: Minibatching mode (`MinibatchingMode` enum or string:
+      "DISABLED", "HOST", "DEVICE"). Defaults to `MinibatchingMode.DISABLED`.
 
   Returns:
     The updated activation embedding variables.
@@ -1712,6 +1715,9 @@ def tpu_sparse_dense_matmul_grad(
   sharding_strategy_val: int = int(
       sharding_strategy_to_enum(sharding_strategy).value
   )
+  minibatching_mode_str = minibatching_mode_to_enum(
+      minibatching_mode
+  ).name.lower()
 
   num_minibatches = _resolve_scalar_minibatches(
       preprocessed_inputs.num_minibatches
@@ -1804,6 +1810,7 @@ def tpu_sparse_dense_matmul_grad(
           sharding_strategy=sharding_strategy_val,
           enable_minibatching=enable_minibatching,
           table_name=stack_table_spec.stack_name,
+          minibatching_mode=minibatching_mode_str,
       )
     else:
       extra_kwargs: dict[str, bool | float | None] = {}
@@ -1832,6 +1839,7 @@ def tpu_sparse_dense_matmul_grad(
           sharding_strategy=sharding_strategy_val,
           enable_minibatching=enable_minibatching,
           table_name=stack_table_spec.stack_name,
+          minibatching_mode=minibatching_mode_str,
           **extra_kwargs,
       )
 

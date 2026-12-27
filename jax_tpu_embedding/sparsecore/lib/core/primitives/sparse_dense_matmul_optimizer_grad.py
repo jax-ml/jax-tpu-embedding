@@ -84,9 +84,11 @@ def _tpu_sparse_dense_matmul_optimizer_grad_abstract_eval(
     sharding_strategy: int = 1,
     enable_minibatching: bool = False,
     table_name: str | None = None,
+    minibatching_mode: str = "disabled",
 ) -> Tuple[core.ShapedArray, ...]:
   """Abstract eval for sparse_dense_matmul_optimizer_grad."""
   del enable_minibatching, table_name
+  utils.validate_minibatching_mode(minibatching_mode)
   hyperparameters = hyperparams_and_embedding_vars[:num_hyperparameters]
   embedding_variables = hyperparams_and_embedding_vars[num_hyperparameters:]
 
@@ -157,6 +159,7 @@ def _tpu_sparse_dense_matmul_optimizer_grad_lowering(
     sharding_strategy: int = 1,
     enable_minibatching: bool = False,
     table_name: str | None = None,
+    minibatching_mode: str = "disabled",
 ) -> Tuple[Sequence[ir.Value], ...]:
   """Lowering for sparse_dense_matmul_optimizer_grad."""
   hyperparameters = hyperparams_and_embedding_vars[:num_hyperparameters]
@@ -237,6 +240,11 @@ def _tpu_sparse_dense_matmul_optimizer_grad_lowering(
       result_types=[ir.TupleType.get_tuple([table.type for table in tables])],
       backend_config=backend_config,
       called_computations=[optimizer_update_computation_name],
+      extra_attributes={
+          "mhlo.frontend_attributes": ir.DictAttr.get(
+              {"_xla_minibatching_mode": ir.StringAttr.get(minibatching_mode)}
+          )
+      },
       skip_ffi_layout_processing=True,
       api_version=1,
   )(ctx, *operands)

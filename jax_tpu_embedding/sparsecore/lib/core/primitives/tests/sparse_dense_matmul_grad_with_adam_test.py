@@ -11,11 +11,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import functools
 from unittest import mock
 
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
+from jax.extend.mlir import ir
 import jax.numpy as jnp
 from jax_tpu_embedding.sparsecore.lib.core import input_preprocessing
 from jax_tpu_embedding.sparsecore.lib.core.primitives import sparse_dense_matmul_grad_with_adam
@@ -744,6 +746,113 @@ class SparseDenseMatmulGradWithadamTest(parameterized.TestCase):
     np.testing.assert_allclose(
         expected_embedding_table, updated_table, atol=1e-5
     )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="default",
+          minibatching_mode=None,
+          enable_minibatching=False,
+          expected_mode="disabled",
+      ),
+      dict(
+          testcase_name="disabled",
+          minibatching_mode="disabled",
+          enable_minibatching=False,
+          expected_mode="disabled",
+      ),
+      dict(
+          testcase_name="host",
+          minibatching_mode="host",
+          enable_minibatching=True,
+          expected_mode="host",
+      ),
+      dict(
+          testcase_name="device",
+          minibatching_mode="device",
+          enable_minibatching=True,
+          expected_mode="device",
+      ),
+  )
+  def test_sc_emb_backward_pass_lowering_has_minibatching_mode(
+      self,
+      minibatching_mode: str | None,
+      enable_minibatching: bool,
+      expected_mode: str,
+  ):
+    ids = jax.ShapeDtypeStruct((16,), jnp.int32)
+    gains = jax.ShapeDtypeStruct((16,), jnp.float32)
+    table = jax.ShapeDtypeStruct((_VOCAB_SIZE, _EMB_SIZE), jnp.float32)
+    grad = jax.ShapeDtypeStruct((_BATCH_SIZE, _EMB_SIZE), jnp.float32)
+    bind_kwargs: dict[str, int | str | bool] = {
+        "max_ids_per_partition": 16,
+        "max_unique_ids_per_partition": 16,
+        "enable_minibatching": enable_minibatching,
+    }
+    if minibatching_mode is not None:
+      bind_kwargs["minibatching_mode"] = minibatching_mode
+    lowered = jax.jit(
+        functools.partial(
+            sparse_dense_matmul_grad_with_adam.tpu_sparse_dense_matmul_grad_with_adam_primitive.bind,
+            **bind_kwargs,
+        )
+    ).lower(
+        ids,
+        ids,
+        ids,
+        gains,
+        np.int32(1),
+        table,
+        table,
+        table,
+        grad,
+        np.float32(0.01),
+        np.float32(0.9),
+        np.float32(0.999),
+        np.float32(1e-8),
+    )
+    module = lowered.compiler_ir()
+    self.assertIsNotNone(module)
+    with module.context:
+      custom_calls = []
+      for func in module.body.operations:
+        for op in func.regions[0].blocks[0].operations:
+          if op.operation.name == "stablehlo.custom_call":
+            custom_calls.append(op)
+      self.assertLen(custom_calls, 1)
+      frontend_attrs = ir.DictAttr(
+          custom_calls[0].attributes["mhlo.frontend_attributes"]
+      )
+      mode = ir.StringAttr(frontend_attrs["_xla_minibatching_mode"]).value
+    self.assertEqual(mode, expected_mode)
+
+  def test_sc_emb_backward_pass_invalid_minibatching_mode(self):
+    ids = jax.ShapeDtypeStruct((16,), jnp.int32)
+    gains = jax.ShapeDtypeStruct((16,), jnp.float32)
+    table = jax.ShapeDtypeStruct((_VOCAB_SIZE, _EMB_SIZE), jnp.float32)
+    grad = jax.ShapeDtypeStruct((_BATCH_SIZE, _EMB_SIZE), jnp.float32)
+    with self.assertRaisesRegex(ValueError, "minibatching_mode must be one of"):
+      jax.jit(
+          functools.partial(
+              sparse_dense_matmul_grad_with_adam.tpu_sparse_dense_matmul_grad_with_adam_primitive.bind,
+              max_ids_per_partition=16,
+              max_unique_ids_per_partition=16,
+              minibatching_mode="invalid",
+          )
+      ).lower(
+          ids,
+          ids,
+          ids,
+          gains,
+          np.int32(1),
+          table,
+          table,
+          table,
+          grad,
+          np.float32(0.01),
+          np.float32(0.9),
+          np.float32(0.999),
+          np.float32(1e-8),
+      )
 
 
 if __name__ == "__main__":

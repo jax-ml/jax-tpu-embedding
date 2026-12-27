@@ -306,6 +306,85 @@ class SparseDenseMatmulGradWithSgdTest(parameterized.TestCase):
         config["sparse_dense_matmul_config"]["table_name"], "my_table"
     )
 
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="default",
+          minibatching_mode=None,
+          enable_minibatching=False,
+          expected_mode="disabled",
+      ),
+      dict(
+          testcase_name="disabled",
+          minibatching_mode="disabled",
+          enable_minibatching=False,
+          expected_mode="disabled",
+      ),
+      dict(
+          testcase_name="host",
+          minibatching_mode="host",
+          enable_minibatching=True,
+          expected_mode="host",
+      ),
+      dict(
+          testcase_name="device",
+          minibatching_mode="device",
+          enable_minibatching=True,
+          expected_mode="device",
+      ),
+  )
+  def test_sc_emb_backward_pass_lowering_has_minibatching_mode(
+      self,
+      minibatching_mode: str | None,
+      enable_minibatching: bool,
+      expected_mode: str,
+  ):
+    ids = jax.ShapeDtypeStruct((16,), jnp.int32)
+    gains = jax.ShapeDtypeStruct((16,), jnp.float32)
+    table = jax.ShapeDtypeStruct((self.vocab_size, self.emb_size), jnp.float32)
+    grad = jax.ShapeDtypeStruct((self.batch_size, self.emb_size), jnp.float32)
+    bind_kwargs: dict[str, int | str | bool] = {
+        "max_ids_per_partition": 16,
+        "max_unique_ids_per_partition": 16,
+        "enable_minibatching": enable_minibatching,
+    }
+    if minibatching_mode is not None:
+      bind_kwargs["minibatching_mode"] = minibatching_mode
+    lowered = jax.jit(
+        functools.partial(
+            sparse_dense_matmul_grad_with_sgd.tpu_sparse_dense_matmul_grad_with_sgd_primitive.bind,
+            **bind_kwargs,
+        )
+    ).lower(ids, ids, ids, gains, np.int32(1), table, grad, np.float32(0.01))
+    module = lowered.compiler_ir()
+    self.assertIsNotNone(module)
+    with module.context:
+      custom_calls = []
+      for func in module.body.operations:
+        for op in func.regions[0].blocks[0].operations:
+          if op.operation.name == "stablehlo.custom_call":
+            custom_calls.append(op)
+      self.assertLen(custom_calls, 1)
+      frontend_attrs = ir.DictAttr(
+          custom_calls[0].attributes["mhlo.frontend_attributes"]
+      )
+      mode = ir.StringAttr(frontend_attrs["_xla_minibatching_mode"]).value
+    self.assertEqual(mode, expected_mode)
+
+  def test_sc_emb_backward_pass_invalid_minibatching_mode(self):
+    ids = jax.ShapeDtypeStruct((16,), jnp.int32)
+    gains = jax.ShapeDtypeStruct((16,), jnp.float32)
+    table = jax.ShapeDtypeStruct((self.vocab_size, self.emb_size), jnp.float32)
+    grad = jax.ShapeDtypeStruct((self.batch_size, self.emb_size), jnp.float32)
+    with self.assertRaisesRegex(ValueError, "minibatching_mode must be one of"):
+      jax.jit(
+          functools.partial(
+              sparse_dense_matmul_grad_with_sgd.tpu_sparse_dense_matmul_grad_with_sgd_primitive.bind,
+              max_ids_per_partition=16,
+              max_unique_ids_per_partition=16,
+              minibatching_mode="invalid",
+          )
+      ).lower(ids, ids, ids, gains, np.int32(1), table, grad, np.float32(0.01))
+
 
 if __name__ == "__main__":
   absltest.main()
