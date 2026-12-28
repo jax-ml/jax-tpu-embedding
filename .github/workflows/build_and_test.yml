@@ -9,21 +9,28 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read      # Lets the job check out your code
-  actions: write      # Lets the job write (save) the cache
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Keep 3.12 and 3.14-ft as separate jobs with inline steps rather than a
+# strategy.matrix or composite action: separate jobs preserve the required
+# `build-and-test-cpu` check name (and avoid gating most steps on one job), and
+# inline steps keep per-step UI timings plus `actionlint` and workflow-directory
+# checks.
 jobs:
   build-and-test-cpu:
     runs-on: linux-x86-n4-16
     timeout-minutes: 90
     container: us-docker.pkg.dev/ml-oss-artifacts-published/ml-public-container/ml-build:latest@sha256:b2c17f237085d2c4da3934d5b1a3e0c776e032a1e6720050d4fd64b99384e449 # ratchet:us-docker.pkg.dev/ml-oss-artifacts-published/ml-public-container/ml-build:latest
+    permissions:
+      contents: read  # Lets the job check out the repository.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -75,15 +82,15 @@ jobs:
           export HERMETIC_PYTHON_VERSION=3.12
           bazel build --config=public_cache //...
 
-      - name: Build wheel
-        run: |
-          export HERMETIC_PYTHON_VERSION=3.12
-          bazel run --config=public_cache //tools:build_wheel
-
       - name: Run CPU tests
         run: |
           export HERMETIC_PYTHON_VERSION=3.12
           bazel test --config=public_cache --build_tests_only --test_tag_filters=-requires-tpu --test_output=errors --keep_going //...
+
+      - name: Build wheel
+        run: |
+          export HERMETIC_PYTHON_VERSION=3.12
+          bazel run --config=public_cache //tools:build_wheel
 
       - name: Check disk space
         run: |
