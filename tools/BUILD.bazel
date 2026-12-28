@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 load("@pypi//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 licenses(["notice"])
 
@@ -25,6 +25,19 @@ package(
 # PIP Package
 ###############################################################################
 
+py_library(
+    name = "build_wheel_lib",
+    srcs = ["build_wheel.py"],
+    deps = [
+        requirement("absl_py"),
+        requirement("auditwheel"),
+        requirement("build"),
+        requirement("packaging"),
+        requirement("setuptools"),
+        requirement("wheel"),
+    ],
+)
+
 py_binary(
     name = "build_wheel",
     srcs = ["build_wheel.py"],
@@ -32,14 +45,22 @@ py_binary(
         "//:LICENSE",
         "//:README.md",
         "//:pyproject.toml",
+        "//jax_tpu_embedding/sparsecore:version.py.in",
     ],
     deps = [
+        ":build_wheel_lib",
         "//jax_tpu_embedding/sparsecore",
         "//jax_tpu_embedding/spax:spax_lib",
+    ],
+)
+
+py_test(
+    name = "build_wheel_test",
+    srcs = ["build_wheel_test.py"],
+    deps = [
+        ":build_wheel_lib",
         requirement("absl_py"),
-        requirement("auditwheel"),
         requirement("build"),
-        requirement("packaging"),
         requirement("setuptools"),
         requirement("wheel"),
     ],
