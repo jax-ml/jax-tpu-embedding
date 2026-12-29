@@ -1919,6 +1919,82 @@ class TableStackingTest(parameterized.TestCase):
           num_sc_per_device=self.num_sc_per_device,
       )
 
+  @parameterized.parameters(
+      dict(delete_input=False),
+      dict(delete_input=True),
+  )
+  def test_stack_and_shard_feature_tables_unsorted_proto_offsets(
+      self, delete_input: bool
+  ):
+    opt = embedding_spec.SGDOptimizerSpec(learning_rate=0.01)
+    table_configs = [
+        ('table_a', 32, 100.0),
+        ('table_b', 64, 2000.0),
+        ('table_c', 96, 30000.0),
+    ]
+    feature_specs = []
+    for name, vocab_size, _ in table_configs:
+      table_spec = embedding_spec.TableSpec(
+          name=name,
+          vocabulary_size=vocab_size,
+          embedding_dim=8,
+          initializer=jax.nn.initializers.constant(0.0),
+          optimizer=opt,
+          combiner='sum',
+      )
+      feature_specs.append(
+          embedding_spec.FeatureSpec(
+              name=f'f_{name}',
+              table_spec=table_spec,
+              input_shape=[16, 1],
+              output_shape=[16, 8],
+          )
+      )
+
+    # Stack in a different order from feature_specs so proto table_specs are
+    # not ordered by row_offset_in_shard.
+    table_stacking.stack_tables(
+        feature_specs,
+        ['table_c', 'table_a', 'table_b'],
+        global_device_count=jax.device_count(),
+        num_sc_per_device=self.num_sc_per_device,
+    )
+    proto = embedding.create_proto_from_feature_specs(
+        feature_specs,
+        global_device_count=jax.device_count(),
+        num_sparsecore_per_device=self.num_sc_per_device,
+    )
+
+    sharding = jax.sharding.NamedSharding(
+        jax.sharding.Mesh(jax.devices(), ('x',)),
+        jax.sharding.PartitionSpec('x', None),
+    )
+    expected_tables = {
+        name: jnp.broadcast_to(
+            jnp.arange(base, base + vocab_size)[:, None], (vocab_size, 8)
+        )
+        for name, vocab_size, base in table_configs
+    }
+    feature_tables = {
+        name: jax.device_put(arr, sharding)
+        for name, arr in expected_tables.items()
+    }
+
+    stacked = table_stacking.stack_and_shard_feature_tables(
+        feature_tables, proto, delete_input=delete_input
+    )
+    for tbl in feature_tables.values():
+      self.assertEqual(tbl.is_deleted(), delete_input)
+
+    unstacked = table_stacking.unstack_and_unshard_stacked_tables(
+        stacked, proto
+    )
+    for name, expected in expected_tables.items():
+      self.assertTrue(
+          jnp.array_equal(unstacked[name], expected),
+          msg=f'Mismatch for {name}',
+      )
+
 
 if __name__ == '__main__':
   absltest.main()

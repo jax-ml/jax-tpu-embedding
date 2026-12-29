@@ -1116,7 +1116,10 @@ def _stack_and_shard_feature_table(
     return tbl_rotated
 
   sharded_tables = []
-  for table_setting_in_stack in stacked_table_specs.table_specs:
+  for table_setting_in_stack in sorted(
+      stacked_table_specs.table_specs,
+      key=lambda spec: spec.row_offset_in_shard,
+  ):
     # prepare each feature table
     tbl = feature_tables[table_setting_in_stack.table_name]
 
