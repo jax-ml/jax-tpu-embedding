@@ -15,13 +15,16 @@
 
 from collections.abc import Sequence
 import enum
-from typing import Any
+from typing import Any, TypeVar
 
 import jax
 import jax.numpy as jnp
 from jax.sharding import PartitionSpec
 from jax_tpu_embedding.spax import primitives
 from jax_tpu_embedding.spax.optimizer import base as optimizer_base
+import numpy as np
+
+_RoundableT = TypeVar("_RoundableT", int, np.ndarray, jax.Array)
 
 
 class ShardingMode(enum.StrEnum):
@@ -115,7 +118,7 @@ def partition_and_sort_ids(
   return sorted_local_ids, send_counts, send_offsets, sort_idx
 
 
-def round_up(value: Any, multiple: int) -> Any:
+def round_up(value: _RoundableT, multiple: int) -> _RoundableT:
   """Rounds `value` up to the next multiple of `multiple`.
 
   Works for Python ints, numpy arrays and traced JAX arrays, since all three
@@ -141,7 +144,7 @@ def get_mesh_axis_size(
   if mesh is None or axis is None:
     return 1
   if isinstance(axis, str):
-    return mesh.shape[axis]
+    return int(mesh.shape[axis])
   size = 1
   for ax in axis:
     size *= mesh.shape[ax]
