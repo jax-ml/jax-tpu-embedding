@@ -126,8 +126,12 @@ build:clang --copt=-Qunused-arguments
 # #############################################################################
 # Cache options below.
 # #############################################################################
-# Public read-only cache
+# Public read-only cache. Pin DOCKER_CACHEBUSTER and DOCKER_HOST_CACHEBUSTER
+# so ml-build container rebuilds (which write random values into
+# /etc/bazel.bazelrc) do not invalidate remote cache keys across CI runs.
 build:public_cache --remote_cache="https://storage.googleapis.com/jax-tpu-embedding-bazel-cache/" --remote_upload_local_results=false
+build:public_cache --action_env=DOCKER_CACHEBUSTER=0
+build:public_cache --host_action_env=DOCKER_HOST_CACHEBUSTER=0
 # Cache pushes are limited to JAX's CI system.
 build:public_cache_push --config=public_cache --remote_upload_local_results=true --google_default_credentials
 
