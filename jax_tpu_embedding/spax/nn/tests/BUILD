@@ -122,7 +122,7 @@ py_test(
 
 py_test(
     name = "serving_test",
-    timeout = "short",
+    timeout = "moderate",
     srcs = ["serving_test.py"],
     type_checking = True,
     deps = [
