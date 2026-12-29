@@ -13,8 +13,9 @@
 # limitations under the License.
 """Core orchestration engine for SPAX embedding execution."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import dataclasses
+import itertools
 from typing import Any
 
 import jax
@@ -46,164 +47,226 @@ def _bound_axes(axis_names: tuple[str, ...]) -> tuple[str, ...]:
   return tuple(axis for axis in axis_names if axis in manual_axes)
 
 
-def _run_forward_stages(
-    table: jax.Array,
-    inputs: strategy_lib.PreparedInputs,
-    strategy: strategy_lib.LookupStrategy,
+type _Strategy = strategy_lib.LookupStrategy
+type _Routing = strategy_lib.RaggedA2ARoutingInfo | None
+type _Residual = tuple[_Routing, strategy_lib.StrategyContext]
+
+
+@dataclasses.dataclass(frozen=True)
+class _Table:
+  """One table leaf and its inputs, used only while tracing the pipeline."""
+
+  table: jax.Array
+  inputs: strategy_lib.PreparedInputs
+  strategy: _Strategy
+  vocab_size: int
+  num_shards: int
+  sharded_axis: str | tuple[str, ...]
+  combiner: combiner_lib.Combiner | str
+
+
+@dataclasses.dataclass(frozen=True)
+class _ForwardTable(_Table):
+  quantization_config: quantization_spec.QuantizationConfig | None
+
+
+def _run_stage[Input: strategy_lib.StageInput[_Strategy], Result](
+    inputs: Sequence[Input],
+    run: Callable[[type[_Strategy], Sequence[Input]], Sequence[Result]],
+) -> list[Result]:
+  """Groups only adjacent instances to preserve table and collective order."""
+  results: list[Result] = []
+  groups = itertools.groupby(inputs, key=lambda item: type(item.strategy))
+  for cls, group in groups:
+    batch = tuple(group)
+    outputs = run(cls, batch)
+    if len(outputs) != len(batch):
+      raise ValueError(f"{cls.__name__} must return one result per table.")
+    results.extend(outputs)
+  return results
+
+
+def _route_ids(
+    tables: Sequence[_Table],
+    sharding_mode: sharding_lib.ShardingMode | str,
     *,
-    vocab_size: int,
-    num_shards: int,
-    sharded_axis: str | tuple[str, ...],
-    combiner: combiner_lib.Combiner | str = "sum",
-    sharding_mode: sharding_lib.ShardingMode | str = "mod",
-    quantization_config: quantization_spec.QuantizationConfig | None = None,
-) -> tuple[
-    jax.Array,
-    tuple[
-        strategy_lib.RaggedA2ARoutingInfo | None,
-        strategy_lib.StrategyContext,
-    ],
-]:
-  """Executes the 5 forward stages with XProf trace scopes."""
-
-  def _forward_pipeline(
-      table: jax.Array, inputs: strategy_lib.PreparedInputs
-  ) -> tuple[
-      jax.Array,
-      tuple[
-          strategy_lib.RaggedA2ARoutingInfo | None,
-          strategy_lib.StrategyContext,
-      ],
-  ]:
-    with jax.named_scope("spax:1_partition_and_sort_ids"):
-      send_ids, send_counts, send_offsets, ctx = (
-          strategy.partition_and_sort_ids(
-              inputs,
-              vocab_size,
-              num_shards,
-              sharding_mode,
-          )
-      )
-
-    with jax.named_scope("spax:2_scatter_ids_a2a"):
-      recv_ids, routing_info = strategy.scatter_ids(
-          send_ids, send_counts, send_offsets, table.shape[-1], sharded_axis
-      )
-
-    with jax.named_scope("spax:3_gather_vectors"):
-      gathered = strategy.gather_vectors(
-          table, recv_ids, routing_info, combiner
-      )
-
-    with jax.named_scope("spax:4_exchange_vectors_a2a"):
-      returned = strategy.exchange_vectors(gathered, routing_info, sharded_axis)
-      if routing_info is not None:
-        routing_info = dataclasses.replace(
-            routing_info,
-            to_origin_output_offsets=None,
-        )
-
-    if quantization_config is not None:
-      with jax.named_scope("spax:4b_quantize_vectors"):
-        returned = quantization_lib.simulate(quantization_config, returned)
-
-    with jax.named_scope("spax:5_reduce_vectors"):
-      activations = strategy.reduce_vectors(
-          returned,
-          inputs,
-          ctx,
-          combiner,
-          table.dtype,
-      )
-
-    return activations, (routing_info, ctx)
-
-  return strategy.wrap_forward(_forward_pipeline)(table, inputs)
-
-
-def _run_backward_stages[OptStateT: OptState](
-    table: jax.Array,
-    opt_state: OptStateT,
-    grad_output: jax.Array,
-    inputs: strategy_lib.PreparedInputs,
-    strategy: strategy_lib.LookupStrategy,
-    optimizer: optimizer_base.FusedOptimizer,
-    *,
-    residuals: (
-        tuple[
-            strategy_lib.RaggedA2ARoutingInfo | None,
-            strategy_lib.StrategyContext,
-        ]
-        | None
-    ) = None,
-    vocab_size: int,
-    num_shards: int,
-    sharded_axis: str | tuple[str, ...],
-    replicate_axes: tuple[str, ...] = (),
-    combiner: combiner_lib.Combiner | str = "sum",
-    sharding_mode: sharding_lib.ShardingMode | str = "mod",
-) -> tuple[jax.Array, OptStateT]:
-  """Executes the backward adjoint stages and in-place optimizer update."""
-
-  def _backward_pipeline(
-      table: jax.Array,
-      opt_state: OptStateT,
-      grad_output: jax.Array,
-      inputs: strategy_lib.PreparedInputs,
-      residuals: (
-          tuple[
-              strategy_lib.RaggedA2ARoutingInfo | None,
-              strategy_lib.StrategyContext,
-          ]
-          | None
-      ),
-  ) -> tuple[jax.Array, OptStateT]:
-    if residuals is None:
-      with jax.named_scope("spax:bwd_1_recompute_partition_and_sort_ids"):
-        send_ids, send_counts, send_offsets, ctx = (
-            strategy.partition_and_sort_ids(
-                inputs,
-                vocab_size,
-                num_shards,
+    backward: bool,
+) -> Sequence[tuple[jax.Array, _Routing, strategy_lib.StrategyContext]]:
+  """Partitions and routes IDs for lookup or backward recomputation."""
+  prefix = "spax:bwd_1_recompute" if backward else "spax:1"
+  with jax.named_scope(f"{prefix}_partition_and_sort_ids"):
+    partitions = _run_stage(
+        [
+            strategy_lib.PartitionInput(
+                entry.strategy,
+                entry.inputs,
+                entry.vocab_size,
+                entry.num_shards,
                 sharding_mode,
             )
+            for entry in tables
+        ],
+        lambda cls, batch: cls.partition_and_sort_ids(batch),
+    )
+  prefix = "spax:bwd_2_recompute" if backward else "spax:2"
+  with jax.named_scope(f"{prefix}_scatter_ids_a2a"):
+    received = _run_stage(
+        [
+            strategy_lib.ScatterInput(
+                entry.strategy,
+                ids,
+                counts,
+                offsets,
+                entry.table.shape[-1],
+                entry.sharded_axis,
+            )
+            for entry, (ids, counts, offsets, _) in zip(
+                tables, partitions, strict=True
+            )
+        ],
+        lambda cls, batch: cls.scatter_ids(batch),
+    )
+  return [
+      (ids, routing, ctx)
+      for (ids, routing), (_, _, _, ctx) in zip(
+          received, partitions, strict=True
+      )
+  ]
+
+
+def _run_forward_stages(
+    tables: Sequence[_ForwardTable],
+    sharding_mode: sharding_lib.ShardingMode | str,
+) -> Sequence[tuple[jax.Array, _Residual]]:
+  """Traces one stage at a time, with independent dataflow for each table."""
+  routes = _route_ids(tables, sharding_mode, backward=False)
+  with jax.named_scope("spax:3_gather_vectors"):
+    gathered = _run_stage(
+        [
+            strategy_lib.GatherInput(
+                entry.strategy, entry.table, ids, routing, entry.combiner
+            )
+            for entry, (ids, routing, _) in zip(tables, routes, strict=True)
+        ],
+        lambda cls, batch: cls.gather_vectors(batch),
+    )
+  with jax.named_scope("spax:4_exchange_vectors_a2a"):
+    returned = _run_stage(
+        [
+            strategy_lib.ExchangeInput(
+                entry.strategy, vectors, routing, entry.sharded_axis
+            )
+            for entry, vectors, (_, routing, _) in zip(
+                tables, gathered, routes, strict=True
+            )
+        ],
+        lambda cls, batch: cls.exchange_vectors(batch),
+    )
+    residuals = [
+        (
+            dataclasses.replace(routing, to_origin_output_offsets=None)
+            if routing is not None
+            else None,
+            ctx,
         )
-
-      with jax.named_scope("spax:bwd_2_recompute_scatter_ids_a2a"):
-        _, routing_info = strategy.scatter_ids(
-            send_ids, send_counts, send_offsets, table.shape[-1], sharded_axis
+        for _, routing, ctx in routes
+    ]
+  with jax.named_scope("spax:4b_quantize_vectors"):
+    for i, entry in enumerate(tables):
+      if entry.quantization_config is not None:
+        returned[i] = quantization_lib.simulate(
+            entry.quantization_config, returned[i]
         )
-    else:
-      routing_info, ctx = residuals
+  with jax.named_scope("spax:5_reduce_vectors"):
+    activations = _run_stage(
+        [
+            strategy_lib.ReduceInput(
+                entry.strategy,
+                vectors,
+                entry.inputs,
+                ctx,
+                entry.combiner,
+                entry.table.dtype,
+            )
+            for entry, vectors, (_, ctx) in zip(
+                tables, returned, residuals, strict=True
+            )
+        ],
+        lambda cls, batch: cls.reduce_vectors(batch),
+    )
+  return list(zip(activations, residuals, strict=True))
 
-    with jax.named_scope("spax:bwd_3_unpool_gradients"):
-      grad_vectors = strategy.local_gradient_reduction(
-          grad_output, inputs, ctx, combiner
-      )
 
-    with jax.named_scope("spax:bwd_4_exchange_grads_a2a"):
-      routed_grads, routed_indices = strategy.exchange_gradient_vectors(
-          grad_vectors, routing_info, sharded_axis
-      )
-    # The replica reduction sums gradient rows positionally across the replica
-    # axes, which is only meaningful where those axes are manual, i.e. bound by
-    # an enclosing `shard_map` (ours in the mixed sharded/replicated multi-table
-    # case, or the caller's). Under global semantics the axes are unbound and
-    # the full batch is already visible, so nothing is reduced.
-    bound_replicate_axes = _bound_axes(replicate_axes)
-    if bound_replicate_axes and num_shards == 1:
-      routed_grads = jax.lax.psum(routed_grads, axis_name=bound_replicate_axes)
+@dataclasses.dataclass(frozen=True)
+class _BackwardTable(_Table):
+  opt_state: OptState
+  grad_output: jax.Array
+  residuals: _Residual | None
+  optimizer: optimizer_base.FusedOptimizer
+  replicate_axes: tuple[str, ...]
 
-    with jax.named_scope("spax:bwd_5_fused_scatter_update"):
-      new_table, new_opt_state = strategy.fused_scatter_and_optimizer_update(
-          table, opt_state, routed_indices, routed_grads, optimizer
-      )
 
-    return new_table, new_opt_state
+def _run_backward_stages(
+    tables: Sequence[_BackwardTable],
+    sharding_mode: sharding_lib.ShardingMode | str,
+) -> Sequence[tuple[jax.Array, OptState]]:
+  """Recomputes only missing routes, then updates all tables stage by stage."""
+  missing = [entry for entry in tables if entry.residuals is None]
+  routes = _route_ids(missing, sharding_mode, backward=True) if missing else ()
+  recomputed = ((routing, ctx) for _, routing, ctx in routes)
+  residuals = [
+      entry.residuals if entry.residuals is not None else next(recomputed)
+      for entry in tables
+  ]
+  with jax.named_scope("spax:bwd_3_unpool_gradients"):
+    grad_vectors = _run_stage(
+        [
+            strategy_lib.GradientInput(
+                entry.strategy,
+                entry.grad_output,
+                entry.inputs,
+                ctx,
+                entry.combiner,
+            )
+            for entry, (_, ctx) in zip(tables, residuals, strict=True)
+        ],
+        lambda cls, batch: cls.local_gradient_reduction(batch),
+    )
+  with jax.named_scope("spax:bwd_4_exchange_grads_a2a"):
+    routed = _run_stage(
+        [
+            strategy_lib.ExchangeInput(
+                entry.strategy, grad, routing, entry.sharded_axis
+            )
+            for entry, grad, (routing, _) in zip(
+                tables, grad_vectors, residuals, strict=True
+            )
+        ],
+        lambda cls, batch: cls.exchange_gradient_vectors(batch),
+    )
+  # Only replicas inside a shard_map have positional partial gradients.
+  # Under global semantics the full batch is already visible.
+  for i, entry in enumerate(tables):
+    axes = _bound_axes(entry.replicate_axes)
+    if axes and entry.num_shards == 1:
+      grads, indices = routed[i]
+      routed[i] = jax.lax.psum(grads, axis_name=axes), indices
 
-  return strategy.wrap_backward(_backward_pipeline)(
-      table, opt_state, grad_output, inputs, residuals
-  )
+  with jax.named_scope("spax:bwd_5_fused_scatter_update"):
+    return _run_stage(
+        [
+            strategy_lib.UpdateInput(
+                entry.strategy,
+                entry.table,
+                entry.opt_state,
+                indices,
+                grads,
+                entry.optimizer,
+            )
+            for entry, (grads, indices) in zip(tables, routed, strict=True)
+        ],
+        lambda cls, batch: cls.fused_scatter_and_optimizer_update(batch),
+    )
 
 
 def _to_table_partition_spec(sharding_spec: TableSharding) -> PartitionSpec:
@@ -506,49 +569,43 @@ def lookup[TableTree: PyTree[jax.Array]](
       tables, mesh, sharding, is_single=is_single
   )
 
-  def _forward_single_table(
-      single_table: jax.Array,
-      prepared_input: strategy_lib.PreparedInputs,
-      table_strategy: strategy_lib.LookupStrategy,
-      table_combiner: combiner_lib.Combiner | str,
-      table_quantization_config: quantization_spec.QuantizationConfig | None,
-      vocab_size: int,
-      num_shards: int,
-      sharded_axis: str | tuple[str, ...],
-  ) -> tuple[
-      jax.Array,
-      tuple[
-          strategy_lib.RaggedA2ARoutingInfo | None,
-          strategy_lib.StrategyContext,
-      ],
-  ]:
-    return _run_forward_stages(
-        single_table,
-        prepared_input,
-        table_strategy,
-        vocab_size=vocab_size,
-        num_shards=num_shards,
-        sharded_axis=sharded_axis,
-        combiner=table_combiner,
-        sharding_mode=sharding_mode,
-        quantization_config=table_quantization_config,
-    )
+  def _wrap_forward(entry: _ForwardTable):
+    def _forward_pipeline(table, inputs):
+      return _run_forward_stages(
+          [dataclasses.replace(entry, table=table, inputs=inputs)],
+          sharding_mode,
+      )[0]
+
+    return _forward_pipeline, entry.strategy.wrap_forward(_forward_pipeline)
 
   def _sc_lookup(
       local_tables: PyTree[jax.Array],
       prepared_inputs: PyTree[strategy_lib.PreparedInputs],
   ) -> Any:
-    return jax.tree.map(
-        _forward_single_table,
-        local_tables,
-        prepared_inputs,
-        strategies,
-        combiners,
-        quantization_configs,
-        vocab_sizes,
-        num_shards_tree,
-        sharded_axes,
+    # Use the table tree as a prefix: each input, even a CSR tuple, belongs
+    # to one table. The unregistered records stay leaves during tracing.
+    batch, tree = jax.tree.flatten(
+        jax.tree.map(
+            _ForwardTable,
+            local_tables,
+            prepared_inputs,
+            strategies,
+            vocab_sizes,
+            num_shards_tree,
+            sharded_axes,
+            combiners,
+            quantization_configs,
+        )
     )
+    # Built-ins return the pipeline unchanged inside the outer region. A
+    # custom wrapper must still see a whole pipeline and its original inputs.
+    pipelines = [_wrap_forward(entry) for entry in batch]
+    if any(fn is not wrapped for fn, wrapped in pipelines):
+      return tree.unflatten([
+          wrapped(entry.table, entry.inputs)
+          for entry, (_, wrapped) in zip(batch, pipelines, strict=True)
+      ])
+    return tree.unflatten(_run_forward_stages(batch, sharding_mode))
 
   _sc_lookup = xla_metadata.xla_metadata_call(
       sc_region.sc_region()(_sc_lookup),
@@ -766,40 +823,19 @@ def apply_and_update[TableTree: PyTree[jax.Array], OptStateT: OptState](
       tables, mesh, sharding, is_single=is_single
   )
 
-  def _backward_single_table[TableOptStateT: OptState](
-      single_table: jax.Array,
-      table_opt_state: TableOptStateT,
-      table_grad: jax.Array,
-      prepared_input: strategy_lib.PreparedInputs,
-      stage_residual: (
-          tuple[
-              strategy_lib.RaggedA2ARoutingInfo | None,
-              strategy_lib.StrategyContext,
-          ]
-          | None
-      ),
-      table_strategy: strategy_lib.LookupStrategy,
-      table_optimizer: optimizer_base.FusedOptimizer,
-      vocab_size: int,
-      num_shards: int,
-      sharded_axis: str | tuple[str, ...],
-      replicate_axes: tuple[str, ...],
-  ) -> tuple[jax.Array, TableOptStateT]:
-    return _run_backward_stages(
-        single_table,
-        table_opt_state,
-        table_grad,
-        prepared_input,
-        table_strategy,
-        table_optimizer,
-        residuals=stage_residual,
-        vocab_size=vocab_size,
-        num_shards=num_shards,
-        sharded_axis=sharded_axis,
-        replicate_axes=replicate_axes,
-        combiner=combiner,
-        sharding_mode=sharding_mode,
-    )
+  def _wrap_backward(entry: _BackwardTable):
+    def _backward_pipeline(table, opt_state, grad_output, inputs, residuals):
+      leaf = dataclasses.replace(
+          entry,
+          table=table,
+          opt_state=opt_state,
+          grad_output=grad_output,
+          inputs=inputs,
+          residuals=residuals,
+      )
+      return _run_backward_stages([leaf], sharding_mode)[0]
+
+    return _backward_pipeline, entry.strategy.wrap_backward(_backward_pipeline)
 
   def _sc_step(
       local_tables: PyTree[jax.Array],
@@ -808,20 +844,36 @@ def apply_and_update[TableTree: PyTree[jax.Array], OptStateT: OptState](
       prepared_inputs: PyTree[strategy_lib.PreparedInputs],
       stage_residuals: Any,
   ) -> Any:
-    return jax.tree.map(
-        _backward_single_table,
-        local_tables,
-        local_opt_states,
-        local_grads,
-        prepared_inputs,
-        stage_residuals,
-        strategies,
-        optimizers,
-        vocab_sizes,
-        num_shards_tree,
-        sharded_axes,
-        replicate_axes_tree,
+    batch, tree = jax.tree.flatten(
+        jax.tree.map(
+            _BackwardTable,
+            local_tables,
+            prepared_inputs,
+            strategies,
+            vocab_sizes,
+            num_shards_tree,
+            sharded_axes,
+            jax.tree.map(lambda _: combiner, local_tables),
+            local_opt_states,
+            local_grads,
+            stage_residuals,
+            optimizers,
+            replicate_axes_tree,
+        )
     )
+    pipelines = [_wrap_backward(entry) for entry in batch]
+    if any(fn is not wrapped for fn, wrapped in pipelines):
+      return tree.unflatten([
+          wrapped(
+              entry.table,
+              entry.opt_state,
+              entry.grad_output,
+              entry.inputs,
+              entry.residuals,
+          )
+          for entry, (_, wrapped) in zip(batch, pipelines, strict=True)
+      ])
+    return tree.unflatten(_run_backward_stages(batch, sharding_mode))
 
   _sc_step = xla_metadata.xla_metadata_call(
       sc_region.sc_region()(_sc_step),

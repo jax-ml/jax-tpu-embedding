@@ -14,9 +14,9 @@
 """SPAX abstract interface and context for embedding lookup strategies."""
 
 import abc
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import dataclasses
-from typing import Any, TypeAlias
+from typing import Any, Self, TypeAlias
 
 import jax
 from jax_tpu_embedding.spax.nn import combiner as combiner_lib
@@ -170,31 +170,160 @@ def require(
   return value
 
 
+@dataclasses.dataclass(frozen=True, eq=False)
+class StageInput[StrategyT]:
+  """One table's arguments at trace time, not an array passed to the device.
+
+  Attributes:
+    strategy: This table's configured strategy instance. Tables in the same
+      batch share a strategy class but can have different settings.
+  """
+
+  strategy: StrategyT
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class PartitionInput[StrategyT](StageInput[StrategyT]):
+  """Inputs for partitioning one table's IDs.
+
+  Attributes:
+    inputs: Prepared lookup or backward inputs.
+    vocab_size: Global vocabulary size, optional for pre-partitioned inputs.
+    num_shards: Number of destination shards, or None for local execution.
+    mode: Rule mapping global IDs to shards.
+  """
+
+  inputs: PreparedInputs
+  vocab_size: int | None = None
+  num_shards: int | None = None
+  mode: sharding.ShardingMode | str = sharding.ShardingMode.MOD
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class ScatterInput[StrategyT](StageInput[StrategyT]):
+  """IDs and metadata to send to shard owners.
+
+  Attributes:
+    send_ids: Partitioned IDs from stage 1.
+    send_counts: ID counts by destination, if needed.
+    send_offsets: Source offsets by destination, if needed.
+    embedding_dim: Width of a table row.
+    sharded_axis: Mesh axis names, or an empty string for local execution.
+  """
+
+  send_ids: jax.Array
+  send_counts: jax.Array | None = None
+  send_offsets: jax.Array | None = None
+  embedding_dim: int = 0
+  sharded_axis: str | tuple[str, ...] = ""
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class GatherInput[StrategyT](StageInput[StrategyT]):
+  """Inputs for the owner-side gather.
+
+  Attributes:
+    table: Local embedding table shard.
+    received_ids: Row indices on this shard.
+    routing_info: Exchange metadata, if needed.
+    combiner: Pooling rule for this table.
+  """
+
+  table: jax.Array
+  received_ids: jax.Array
+  routing_info: RaggedA2ARoutingInfo | None = None
+  combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class ExchangeInput[StrategyT](StageInput[StrategyT]):
+  """Inputs for a forward or backward vector exchange.
+
+  Attributes:
+    vectors: Gathered embeddings (forward) or local gradients (backward).
+    routing_info: Exchange metadata from stage 2, if needed.
+    sharded_axis: Mesh axis names, or an empty string for local execution.
+  """
+
+  vectors: jax.Array
+  routing_info: RaggedA2ARoutingInfo | None = None
+  sharded_axis: str | tuple[str, ...] = ""
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class ReduceInput[StrategyT](StageInput[StrategyT]):
+  """Inputs for forward pooling.
+
+  Attributes:
+    returned_vectors: Vectors on the requesting shard after exchange.
+    inputs: Prepared forward inputs.
+    context: Per-lookup information from stage 1.
+    combiner: Pooling rule for this table.
+    table_dtype: Original table dtype, if needed by the strategy.
+  """
+
+  returned_vectors: jax.Array
+  inputs: PreparedInputs
+  context: StrategyContext
+  combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM
+  table_dtype: jax.typing.DTypeLike | None = None
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class GradientInput[StrategyT](StageInput[StrategyT]):
+  """Inputs for local gradient reduction.
+
+  Attributes:
+    grad_output: Upstream activation gradients.
+    inputs: Prepared inputs, possibly reused from forward residuals.
+    context: Saved or recomputed per-lookup information.
+    combiner: Pooling rule used in the forward pass.
+  """
+
+  grad_output: jax.Array
+  inputs: PreparedInputs
+  context: StrategyContext
+  combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class UpdateInput[StrategyT](StageInput[StrategyT]):
+  """Inputs for one table's sparse optimizer update.
+
+  Attributes:
+    table: Local embedding table shard.
+    opt_state: Prepared optimizer state for this table.
+    scatter_indices: Local table rows to update.
+    grad_vectors: Reduced gradients for those rows.
+    optimizer: This table's optimizer.
+  """
+
+  table: jax.Array
+  opt_state: object
+  scatter_indices: jax.Array
+  grad_vectors: jax.Array
+  optimizer: optimizer_base.FusedOptimizer
+
+
 class LookupStrategy(abc.ABC):
   """Abstract interface for 5-stage SparseCore embedding lookup strategies.
 
-  Pipeline stages:
-    - Sharded Forward:
-      ``prepare_forward`` -> ``partition_and_sort_ids`` -> ``scatter_ids`` ->
-      ``gather_vectors`` -> ``exchange_vectors`` -> ``reduce_vectors`` ->
-      ``post_forward``
-    - Sharded Backward:
-      ``prepare_backward`` -> ``local_gradient_reduction`` ->
-      ``exchange_gradient_vectors`` -> ``fused_scatter_and_optimizer_update``
-    - Replicated Forward:
-      ``prepare_forward`` -> ``gather_vectors`` -> ``reduce_vectors`` ->
-      ``post_forward``
-    - Replicated Backward:
-      ``prepare_backward`` -> ``local_gradient_reduction`` ->
-      ``fused_scatter_and_optimizer_update``
+  Forward partitions and scatters IDs, gathers and exchanges vectors, then
+  reduces them. Backward reuses each table's forward residuals when available,
+  otherwise repeating the partition and scatter stages for that table. It then
+  reduces local gradients, exchanges them and updates the tables. Local tables
+  follow the same stages without communicating across devices.
 
-  Input contract: ``prepare_forward`` (or ``prepare_backward``) is called by the
-  caller before (and outside of) the wrapped pipeline, and every stage consumes
-  the resulting ``PreparedInputs`` as its ``inputs`` argument. Stages never
-  re-derive inputs from raw arrays. ``StrategyContext`` is reserved for
-  intermediates produced inside the pipeline (stage 1 -> stage 5).
-  ``post_forward`` runs after (and outside of) the wrapped pipeline, so it only
-  sees ``PreparedInputs``, never the context.
+  ``prepare_forward`` and ``prepare_backward`` normalize raw inputs outside
+  the wrapped pipeline. Stages that need those inputs read ``item.inputs``.
+  ``StrategyContext`` holds intermediates produced inside the pipeline.
+  ``post_forward`` sees the prepared inputs but not the context.
+
+  Each SparseCore stage is a class method. It receives an ordered batch of
+  adjacent tables of this class and returns one result per table, in order.
+  Read per-table settings from ``item.strategy``. The default implementations
+  trace independent per-table operations; an override can fuse a whole batch.
+  Preparation, postprocessing and pipeline wrappers remain per-table hooks.
   """
 
   def wrap_forward[**P, R](self, forward_fn: Callable[P, R]) -> Callable[P, R]:
@@ -286,146 +415,72 @@ class LookupStrategy(abc.ABC):
     del inputs, combiner
     return activations
 
+  @classmethod
   @abc.abstractmethod
   def partition_and_sort_ids(
-      self,
-      inputs: PreparedInputs,
-      vocab_size: int | None = None,
-      num_shards: int | None = None,
-      mode: sharding.ShardingMode | str = sharding.ShardingMode.MOD,
-  ) -> tuple[jax.Array, jax.Array | None, jax.Array | None, StrategyContext]:
-    """Stage 1: Computes target shard, local ID, and send offsets.
-
-    Args:
-      inputs: Normalized inputs produced by ``prepare_forward`` or
-        ``prepare_backward``.
-      vocab_size: Total vocabulary size of the table; required when
-        partitioning across multiple shards, or ``None`` for single-shard,
-        local-only, or pre-partitioned strategies.
-      num_shards: Number of table shards, or ``None`` for single-shard /
-        local-only execution.
-      mode: Partitioning scheme (``MOD`` or ``DIV``).
-
-    Returns:
-      A 4-tuple ``(unique_ids, send_counts, send_offsets, context)``.
-      ``send_counts`` and ``send_offsets`` may be ``None`` for local-only
-      strategies.
-    """
+      cls, batch: Sequence[PartitionInput[Self]]
+  ) -> Sequence[
+      tuple[jax.Array, jax.Array | None, jax.Array | None, StrategyContext]
+  ]:
+    """Returns IDs, optional send counts and offsets, and context per table."""
     ...
 
+  @classmethod
   @abc.abstractmethod
   def scatter_ids(
-      self,
-      send_ids: jax.Array,
-      send_counts: jax.Array | None = None,
-      send_offsets: jax.Array | None = None,
-      embedding_dim: int = 0,
-      sharded_axis: str | tuple[str, ...] = "",
-  ) -> tuple[jax.Array, RaggedA2ARoutingInfo | None]:
-    """Stage 2 (All-to-All): Exchanges IDs and metadata with shard owners.
-
-    Args:
-      send_ids: Deduplicated or sorted IDs produced by
-        ``partition_and_sort_ids``.
-      send_counts: Per-shard send counts, or ``None`` for local-only
-        strategies.
-      send_offsets: Per-shard start offsets in ``send_ids``, or ``None`` for
-        local-only strategies.
-      embedding_dim: Embedding dimension used to size all-to-all buffers.
-      sharded_axis: Mesh axis name(s) over which the table is sharded.
-
-    Returns:
-      A 2-tuple ``(received_ids, routing_info)``, where ``routing_info`` is
-      ``None`` for local-only strategies.
-    """
+      cls, batch: Sequence[ScatterInput[Self]]
+  ) -> Sequence[tuple[jax.Array, RaggedA2ARoutingInfo | None]]:
+    """Returns received IDs and optional routing metadata for each table."""
     ...
 
+  @classmethod
   @abc.abstractmethod
   def gather_vectors(
-      self,
-      table: jax.Array,
-      received_ids: jax.Array,
-      routing_info: RaggedA2ARoutingInfo | None = None,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
-    """Stage 3: Local SparseCore gather on the shard owner.
-
-    Returns:
-      Gathered vectors with shape ``[num_local_elements, embedding_dim]``.
-    """
+      cls, batch: Sequence[GatherInput[Self]]
+  ) -> Sequence[jax.Array]:
+    """Returns the gathered vectors for each local table shard."""
     ...
 
+  @classmethod
   @abc.abstractmethod
   def exchange_vectors(
-      self,
-      gathered_vectors: jax.Array,
-      routing_info: RaggedA2ARoutingInfo | None = None,
-      sharded_axis: str | tuple[str, ...] = "",
-  ) -> jax.Array:
-    """Stage 4 (All-to-All): Routes gathered vectors back to origin devices.
-
-    Returns:
-      Routed vectors with shape ``[num_local_elements, embedding_dim]``.
-    """
+      cls, batch: Sequence[ExchangeInput[Self]]
+  ) -> Sequence[jax.Array]:
+    """Returns vectors routed back to each table's requesting shards."""
     ...
 
+  @classmethod
   @abc.abstractmethod
   def reduce_vectors(
-      self,
-      returned_vectors: jax.Array,
-      inputs: PreparedInputs,
-      context: StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-      table_dtype: jax.typing.DTypeLike | None = None,
-  ) -> jax.Array:
-    """Stage 5: Reduces/pools returned vectors into activations [batch_size, dim].
-
-    Returns:
-      Pooled activations with shape ``[batch_size, embedding_dim]``.
-    """
+      cls, batch: Sequence[ReduceInput[Self]]
+  ) -> Sequence[jax.Array]:
+    """Returns one pooled activation array per table."""
     ...
 
+  @classmethod
   @abc.abstractmethod
   def local_gradient_reduction(
-      self,
-      grad_output: jax.Array,
-      inputs: PreparedInputs,
-      context: StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
-    """Backward Stage 5: Backprops through combiner to unpool gradient vectors.
-
-    Returns:
-      Gradient vectors with shape ``[num_local_elements, embedding_dim]``.
-    """
+      cls, batch: Sequence[GradientInput[Self]]
+  ) -> Sequence[jax.Array]:
+    """Returns each table's local gradients in its exchange layout."""
     ...
 
+  @classmethod
   @abc.abstractmethod
   def exchange_gradient_vectors(
-      self,
-      grad_vectors: jax.Array,
-      routing_info: RaggedA2ARoutingInfo | None = None,
-      sharded_axis: str | tuple[str, ...] = "",
-  ) -> tuple[jax.Array, jax.Array]:
-    """Backward Stage 4 (All-to-All): Routes gradients back to shard owners.
-
-    Returns:
-      A 2-tuple ``(routed_grads, routed_indices)``, where ``routed_grads`` has
-      shape ``[num_local_elements, embedding_dim]`` and ``routed_indices`` holds
-      the corresponding local table row indices of shape
-      ``[num_local_elements]``.
-    """
+      cls, batch: Sequence[ExchangeInput[Self]]
+  ) -> Sequence[tuple[jax.Array, jax.Array]]:
+    """Returns (gradients, local row indices) per table on the shard owner."""
     ...
 
+  @classmethod
   def fused_scatter_and_optimizer_update(
-      self,
-      table: jax.Array,
-      opt_state: Any,
-      scatter_indices: jax.Array,
-      grad_vectors: jax.Array,
-      optimizer: optimizer_base.FusedOptimizer,
-  ) -> tuple[jax.Array, Any]:
-    """Backward Stage 3: In-place SparseCore scatter + FusedOptimizer update."""
-    return optimizer.apply_sparse_update(
-        table, opt_state, scatter_indices, grad_vectors
-    )
+      cls, batch: Sequence[UpdateInput[Self]]
+  ) -> Sequence[tuple[jax.Array, Any]]:
+    """Returns updated table shards and optimizer states in input order."""
+    return [
+        item.optimizer.apply_sparse_update(
+            item.table, item.opt_state, item.scatter_indices, item.grad_vectors
+        )
+        for item in batch
+    ]

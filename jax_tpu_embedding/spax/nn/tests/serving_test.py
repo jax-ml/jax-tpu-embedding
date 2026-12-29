@@ -46,6 +46,34 @@ def _sc_computation_bodies(hlo_text: str) -> list[str]:
   return bodies
 
 
+def _run_serving_stages(
+    strat: strategy.ServingLookupStrategy,
+    table: jax.Array,
+    prep: strategy.PreparedInputs,
+    combiner: str = "sum",
+) -> tuple[jax.Array, strategy.StrategyContext]:
+  ((ids, counts, offsets, ctx),) = strat.partition_and_sort_ids([
+      strategy.PartitionInput(
+          strat, prep, table.shape[0], 1, sharding.ShardingMode.MOD
+      )
+  ])
+  ((recv_ids, routing_info),) = strat.scatter_ids([
+      strategy.ScatterInput(
+          strat, ids, counts, offsets, embedding_dim=table.shape[1]
+      )
+  ])
+  (gathered,) = strat.gather_vectors(
+      [strategy.GatherInput(strat, table, recv_ids)]
+  )
+  (returned,) = strat.exchange_vectors(
+      [strategy.ExchangeInput(strat, gathered, routing_info)]
+  )
+  (acts,) = strat.reduce_vectors(
+      [strategy.ReduceInput(strat, returned, prep, ctx, combiner, table.dtype)]
+  )
+  return acts, ctx
+
+
 class ServingLookupStrategyTest(parameterized.TestCase):
 
   @parameterized.named_parameters(
@@ -77,17 +105,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
       inputs = (gather_ids, scatter_ids)
     prep = strat.prepare_forward(inputs, embedding_dim=2, dtype=table.dtype)
 
-    send_ids, send_counts, send_offsets, ctx = strat.partition_and_sort_ids(
-        prep, vocab_size=4, num_shards=1, mode=sharding.ShardingMode.MOD
-    )
-    recv_ids, routing_info = strat.scatter_ids(
-        send_ids, send_counts, send_offsets, embedding_dim=2, sharded_axis=""
-    )
-    gathered = strat.gather_vectors(table, recv_ids)
-    returned = strat.exchange_vectors(gathered, routing_info, sharded_axis="")
-    acts = strat.reduce_vectors(
-        returned, prep, ctx, combiner="sum", table_dtype=table.dtype
-    )
+    acts, _ = _run_serving_stages(strat, table, prep)
     np.testing.assert_allclose(
         acts, np.array(expected_acts, dtype=np.float32), rtol=1e-5
     )
@@ -100,7 +118,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     ctx = strategy.StrategyContext(scatter_ids=inputs[1], gains=None)
     with self.assertRaises(ValueError):
       strat.reduce_vectors(
-          table, prep, ctx, combiner="max", table_dtype=table.dtype
+          [strategy.ReduceInput(strat, table, prep, ctx, "max", table.dtype)]
       )
 
   @parameterized.named_parameters(
@@ -145,17 +163,7 @@ class ServingLookupStrategyTest(parameterized.TestCase):
       inputs += (gains, jnp.array([2, 4, 1], dtype=jnp.int32))
     prep = strat.prepare_forward(inputs, embedding_dim=2, dtype=table.dtype)
 
-    send_ids, send_counts, send_offsets, ctx = strat.partition_and_sort_ids(
-        prep, vocab_size=4, num_shards=1, mode=sharding.ShardingMode.MOD
-    )
-    recv_ids, routing_info = strat.scatter_ids(
-        send_ids, send_counts, send_offsets, embedding_dim=2, sharded_axis=""
-    )
-    gathered = strat.gather_vectors(table, recv_ids)
-    returned = strat.exchange_vectors(gathered, routing_info, sharded_axis="")
-    acts = strat.reduce_vectors(
-        returned, prep, ctx, combiner=combiner, table_dtype=table.dtype
-    )
+    acts, _ = _run_serving_stages(strat, table, prep, combiner)
     np.testing.assert_allclose(
         acts, np.array(expected_acts, dtype=np.float32), rtol=1e-5
     )
@@ -235,21 +243,20 @@ class ServingLookupStrategyTest(parameterized.TestCase):
       strat.prepare_backward(jnp.zeros((2, 2)))
 
     with self.assertRaises(NotImplementedError):
+      prep = strat.prepare_forward(jnp.zeros((2, 2)))
       strat.local_gradient_reduction(
-          grad_output,
-          strat.prepare_forward(jnp.zeros((2, 2))),
-          ctx,
-          combiner="sum",
+          [strategy.GradientInput(strat, grad_output, prep, ctx)]
       )
 
     with self.assertRaises(NotImplementedError):
       strat.exchange_gradient_vectors(
-          grad_output, routing_info=None, sharded_axis=""
+          [strategy.ExchangeInput(strat, grad_output)]
       )
 
     with self.assertRaises(NotImplementedError):
+      ids = jnp.zeros(2, dtype=jnp.int32)
       strat.fused_scatter_and_optimizer_update(
-          table, opt_state, jnp.zeros(2, dtype=jnp.int32), grad_output, opt
+          [strategy.UpdateInput(strat, table, opt_state, ids, grad_output, opt)]
       )
 
   def test_serving_lookup_strategy_fused_hlo_dump(self):
@@ -327,18 +334,8 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     gather_ids = jnp.array([2, 1, 3], dtype=jnp.int32)
     prep = strat.prepare_forward(gather_ids, embedding_dim=2, dtype=table.dtype)
 
-    send_ids, send_counts, send_offsets, ctx = strat.partition_and_sort_ids(
-        prep, vocab_size=4, num_shards=1, mode=sharding.ShardingMode.MOD
-    )
+    acts, ctx = _run_serving_stages(strat, table, prep)
     self.assertIsNone(ctx.scatter_ids)
-    recv_ids, routing_info = strat.scatter_ids(
-        send_ids, send_counts, send_offsets, embedding_dim=2, sharded_axis=""
-    )
-    gathered = strat.gather_vectors(table, recv_ids)
-    returned = strat.exchange_vectors(gathered, routing_info, sharded_axis="")
-    acts = strat.reduce_vectors(
-        returned, prep, ctx, combiner="sum", table_dtype=table.dtype
-    )
     expected_acts = np.array(
         [[30.0, 30.0], [20.0, 20.0], [40.0, 40.0]], dtype=np.float32
     )
@@ -858,7 +855,9 @@ class ServingLookupStrategyTest(parameterized.TestCase):
     prep = strat.prepare_forward(
         (gather_ids, scatter_ids), embedding_dim=2, dtype=jnp.float32
     )
-    safe_gather, _, _, ctx = strat.partition_and_sort_ids(prep)
+    ((safe_gather, _, _, ctx),) = strat.partition_and_sort_ids(
+        [strategy.PartitionInput(strat, prep)]
+    )
     np.testing.assert_array_equal(safe_gather, [0, 0, 1, 2, 0, 0])
     np.testing.assert_array_equal(ctx.scatter_ids, [0, 0, 1, 2, 3, 3])
     np.testing.assert_array_equal(ctx.gains, [1.0, 0.0, 1.0, 1.0, 0.0, 0.0])

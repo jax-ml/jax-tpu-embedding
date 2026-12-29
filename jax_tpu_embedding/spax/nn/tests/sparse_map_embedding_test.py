@@ -574,6 +574,97 @@ class ShardedSparseMapRowTest(parameterized.TestCase):
         atol=1e-5,
     )
 
+  def test_csr_tables_keep_distinct_routing_and_adagrad_state(self):
+    num_devices = len(jax.devices())
+    if num_devices <= 1:
+      self.skipTest("Sharded CSR test requires at least 2 devices.")
+    mesh = Mesh(np.array(jax.devices()), axis_names=("i",))
+    input_sharding = jax.sharding.NamedSharding(mesh, PartitionSpec("i"))
+    sharding = jax.sharding.NamedSharding(mesh, PartitionSpec("i", None))
+    table_format = layout.Format(
+        layout.Layout(major_to_minor=(0, 1), tiling=((8,),)), sharding
+    )
+    local_batch, local_vocab, dim = 32, 64, 16
+    samples = np.arange(local_batch * num_devices, dtype=np.int32)
+    source = samples // local_batch
+    # Each owner gets one chunk: 11 distinct rows from the previous device
+    # for the first table and 19 from the next device for the second.
+    local_rows = (np.arange(1, 12), np.arange(16, 35))
+    ids = tuple(
+        rows[samples % len(rows)] * num_devices + (source + hop) % num_devices
+        for rows, hop in zip(local_rows, (1, -1), strict=True)
+    )
+    gains = tuple(
+        np.full(samples.shape, gain, np.float32) for gain in (1.0, -0.5)
+    )
+    csrs = tuple(
+        toy_model_sharded_sparse_map_row.prepare_csr_data_host(
+            table_ids, samples, weights, num_devices
+        )
+        for table_ids, weights in zip(ids, gains, strict=True)
+    )
+    capacities = (16, 32)
+    strategies = tuple(
+        nn.strategy.DedupedCsrLookupStrategy(
+            local_batch_size=local_batch,
+            max_ids_per_device=local_batch,
+            max_unique_ids_per_device=capacity,
+        )
+        for capacity in capacities
+    )
+    opts = (optimizer.AdaGrad(0.1), optimizer.AdaGrad(0.25))
+    rng = np.random.default_rng(0)
+    shape = (local_vocab * num_devices, dim)
+    tables = tuple(rng.random(shape, dtype=np.float32) for _ in opts)
+    states = (np.ones(shape, np.float32), np.full(shape, 2.0, np.float32))
+    grads = tuple(
+        rng.integers(1, 8, size=(samples.size, dim)).astype(np.float32)
+        for _ in opts
+    )
+
+    @jax.jit(compiler_options=_COMPILER_OPTIONS)
+    def step(tables, states, csrs, grads):
+      acts, residuals = nn.lookup(
+          tables, csrs, mesh=mesh, sharding="i", strategy=strategies
+      )
+      updated = nn.apply_and_update(
+          tables,
+          states,
+          grad_output=grads,
+          residuals=residuals,
+          optimizer=opts,
+          mesh=mesh,
+          sharding="i",
+          strategy=strategies,
+      )
+      return acts, residuals, updated
+
+    outputs = step(
+        jax.device_put(tables, table_format),
+        jax.device_put(states, table_format),
+        jax.device_put(csrs, input_sharding),
+        jax.device_put(grads, sharding),
+    )
+    acts, residuals, (new_tables, new_states) = jax.device_get(outputs)
+    for i, opt in enumerate(opts):
+      received = np.full(
+          (num_devices, num_devices * capacities[i]), strategies[i].pad_value
+      )
+      received[:, : len(local_rows[i])] = local_rows[i]
+      _, routing, _ = residuals[i]
+      np.testing.assert_array_equal(routing.received_ids, received.ravel())
+      rows = (ids[i] % num_devices) * local_vocab + ids[i] // num_devices
+      weights = gains[i][:, None]
+      np.testing.assert_array_equal(acts[i], tables[i][rows] * weights)
+      grad = np.zeros_like(tables[i])
+      np.add.at(grad, rows, grads[i] * weights)
+      state = states[i] + grad**2
+      np.testing.assert_array_equal(new_states[i], state)
+      expected = tables[i] - opt.learning_rate * grad / np.sqrt(state + opt.eps)
+      np.testing.assert_allclose(new_tables[i], expected, rtol=1e-5, atol=1e-5)
+      unused = np.all(grad == 0, axis=1)
+      np.testing.assert_array_equal(new_tables[i][unused], tables[i][unused])
+
   def _run_optimizer_test(
       self,
       opt: optimizer.FusedOptimizer,

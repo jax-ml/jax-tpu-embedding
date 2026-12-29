@@ -13,9 +13,9 @@
 # limitations under the License.
 """SPAX serving embedding lookup strategy."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import enum
-from typing import Any, override
+from typing import Any, Self, override
 
 import jax
 from jax.experimental import xla_metadata
@@ -23,9 +23,7 @@ import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 from jax_tpu_embedding.spax.nn import combiner as combiner_lib
 from jax_tpu_embedding.spax.nn import sc_region
-from jax_tpu_embedding.spax.nn import sharding
 from jax_tpu_embedding.spax.nn.strategy import base
-from jax_tpu_embedding.spax.optimizer import base as optimizer_base
 
 # SparseCore vector lane count for 2-D sublane-wide accumulation scatters.
 _SUBLANE_WIDTH = 8
@@ -162,7 +160,6 @@ class ServingLookupStrategy(base.LookupStrategy):
           f"vocab_size is required for oob_policy={self.oob_policy!r}."
       )
 
-  @property
   def _hardware_pad_value(self) -> int | None:
     """`pad_value` to annotate SparseCore ops with, if filtering in hardware."""
     if self.pad_value is not None and self.pad_mode == PadMode.HARDWARE:
@@ -230,15 +227,18 @@ class ServingLookupStrategy(base.LookupStrategy):
 
     return base.PreparedInputs(indices=inputs, init_buf=init_buf)
 
+  @classmethod
+  @override
   def partition_and_sort_ids(
-      self,
-      inputs: base.PreparedInputs,
-      vocab_size: int | None = None,
-      num_shards: int | None = None,
-      mode: sharding.ShardingMode | str = sharding.ShardingMode.MOD,
+      cls, batch: Sequence[base.PartitionInput[Self]]
+  ) -> Sequence[tuple[jax.Array, None, None, base.StrategyContext]]:
+    """Stage 1: Prepares local gather IDs and pooling metadata per table."""
+    return [cls._partition_one(item.strategy, item) for item in batch]
+
+  def _partition_one(
+      self, item: base.PartitionInput[Self]
   ) -> tuple[jax.Array, None, None, base.StrategyContext]:
-    """Stage 1: Demuxes gather_ids for sc_gather and scatter_ids for sc_scatter."""
-    del vocab_size, num_shards, mode
+    inputs = item.inputs
     gather_ids, scatter_ids, gains, row_lengths, row_splits = _unpack(
         inputs.indices
     )
@@ -288,52 +288,50 @@ class ServingLookupStrategy(base.LookupStrategy):
         ),
     )
 
+  @classmethod
+  @override
   def scatter_ids(
-      self,
-      send_ids: jax.Array,
-      send_counts: jax.Array | None = None,
-      send_offsets: jax.Array | None = None,
-      embedding_dim: int = 0,
-      sharded_axis: str | tuple[str, ...] = "",
-  ) -> tuple[jax.Array, None]:
+      cls, batch: Sequence[base.ScatterInput[Self]]
+  ) -> Sequence[tuple[jax.Array, None]]:
     """Stage 2: Local pass-through routing for serving."""
-    del send_counts, send_offsets, embedding_dim, sharded_axis
-    return send_ids, None
+    return [(item.send_ids, None) for item in batch]
 
+  @classmethod
+  @override
   def gather_vectors(
-      self,
-      table: jax.Array,
-      received_ids: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
+      cls, batch: Sequence[base.GatherInput[Self]]
+  ) -> Sequence[jax.Array]:
     """Stage 3: Gathers vectors on SparseCore."""
-    del routing_info, combiner
-    return primitives.sc_gather(
-        table, received_ids, pad_value=self._hardware_pad_value
-    )
+    return [
+        primitives.sc_gather(
+            item.table,
+            item.received_ids,
+            pad_value=cls._hardware_pad_value(item.strategy),
+        )
+        for item in batch
+    ]
 
+  @classmethod
+  @override
   def exchange_vectors(
-      self,
-      gathered_vectors: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      sharded_axis: str | tuple[str, ...] = "",
-  ) -> jax.Array:
+      cls, batch: Sequence[base.ExchangeInput[Self]]
+  ) -> Sequence[jax.Array]:
     """Stage 4: Local pass-through for serving."""
-    del routing_info, sharded_axis
-    return gathered_vectors
+    return [item.vectors for item in batch]
 
+  @classmethod
+  @override
   def reduce_vectors(
-      self,
-      returned_vectors: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-      table_dtype: jax.typing.DTypeLike | None = None,
-  ) -> jax.Array:
-    """Stage 5: Scatters gathered vectors into activation buffer and normalizes."""
-    combiner_enum = combiner_lib.Combiner(combiner)
-    del table_dtype
+      cls, batch: Sequence[base.ReduceInput[Self]]
+  ) -> Sequence[jax.Array]:
+    """Stage 5: Computes each table's activations using its own combiner."""
+    return [cls._reduce_one(item.strategy, item) for item in batch]
+
+  def _reduce_one(self, item: base.ReduceInput[Self]) -> jax.Array:
+    returned_vectors = item.returned_vectors
+    inputs = item.inputs
+    context = item.context
+    combiner_enum = combiner_lib.Combiner(item.combiner)
 
     scatter_ids = context.scatter_ids
     if scatter_ids is None:
@@ -373,7 +371,7 @@ class ServingLookupStrategy(base.LookupStrategy):
         returned_vectors,
         mode="add",
         indices_are_sorted=True,
-        pad_value=self._hardware_pad_value,
+        pad_value=self._hardware_pad_value(),
     )
     if combiner_enum == combiner_lib.Combiner.SUM:
       return activations
@@ -398,7 +396,7 @@ class ServingLookupStrategy(base.LookupStrategy):
           weights_2d,
           mode="add",
           indices_are_sorted=True,
-          pad_value=self._hardware_pad_value,
+          pad_value=self._hardware_pad_value(),
       )
       counts = jnp.sum(counts_2d, axis=1) * (1.0 / _SUBLANE_WIDTH)
     else:
@@ -435,42 +433,35 @@ class ServingLookupStrategy(base.LookupStrategy):
         "ServingLookupStrategy does not support backward pass."
     )
 
+  @classmethod
+  @override
   def local_gradient_reduction(
-      self,
-      grad_output: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
+      cls, batch: Sequence[base.GradientInput[Self]]
+  ) -> Sequence[jax.Array]:
     """Backward Stage 5: Not supported in serving strategy."""
-    del grad_output, inputs, context, combiner
+    del batch
     raise NotImplementedError(
         "ServingLookupStrategy does not support backward pass."
     )
 
+  @classmethod
+  @override
   def exchange_gradient_vectors(
-      self,
-      grad_vectors: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      sharded_axis: str | tuple[str, ...] = "",
-  ) -> tuple[jax.Array, jax.Array]:
+      cls, batch: Sequence[base.ExchangeInput[Self]]
+  ) -> Sequence[tuple[jax.Array, jax.Array]]:
     """Backward Stage 4: Not supported in serving strategy."""
-    del grad_vectors, routing_info, sharded_axis
+    del batch
     raise NotImplementedError(
         "ServingLookupStrategy does not support backward pass."
     )
 
+  @classmethod
   @override
   def fused_scatter_and_optimizer_update(
-      self,
-      table: jax.Array,
-      opt_state: Any,
-      scatter_indices: jax.Array,
-      grad_vectors: jax.Array,
-      optimizer: optimizer_base.FusedOptimizer,
-  ) -> tuple[jax.Array, Any]:
+      cls, batch: Sequence[base.UpdateInput[Self]]
+  ) -> Sequence[tuple[jax.Array, Any]]:
     """Backward Stage 3: Not supported in serving strategy."""
-    del table, opt_state, scatter_indices, grad_vectors, optimizer
+    del batch
     raise NotImplementedError(
         "ServingLookupStrategy does not support backward pass."
     )

@@ -36,27 +36,24 @@ class RaggedLookupStrategyTest(absltest.TestCase):
     )
 
     # 1. Partition and sort
-    send_ids, send_counts, send_offsets, ctx = strat.partition_and_sort_ids(
-        prep,
-        vocab_size=4,
-        num_shards=1,
-        mode=sharding.ShardingMode.MOD,
+    ((ids, counts, offsets, ctx),) = strat.partition_and_sort_ids(
+        [strategy.PartitionInput(strat, prep, 4, 1, sharding.ShardingMode.MOD)]
     )
     # 2. Scatter ids (1 shard = local)
-    recv_ids, routing_info = strat.scatter_ids(
-        send_ids, send_counts, send_offsets, embedding_dim=2, sharded_axis=""
+    ((recv_ids, routing_info),) = strat.scatter_ids(
+        [strategy.ScatterInput(strat, ids, counts, offsets, embedding_dim=2)]
     )
     # 3. Gather
-    gathered = strat.gather_vectors(table, recv_ids)
+    (gathered,) = strat.gather_vectors(
+        [strategy.GatherInput(strat, table, recv_ids)]
+    )
     # 4. Exchange
-    returned = strat.exchange_vectors(gathered, routing_info, sharded_axis="")
+    (returned,) = strat.exchange_vectors(
+        [strategy.ExchangeInput(strat, gathered, routing_info)]
+    )
     # 5. Reduce
-    acts = strat.reduce_vectors(
-        returned,
-        prep,
-        ctx,
-        combiner="sum",
-        table_dtype=table.dtype,
+    (acts,) = strat.reduce_vectors(
+        [strategy.ReduceInput(strat, returned, prep, ctx, "sum", table.dtype)]
     )
 
     # Sample 0 = row 0 = [10, 10]
@@ -76,32 +73,31 @@ class RaggedLookupStrategyTest(absltest.TestCase):
     prep = strat.prepare_backward((values, row_splits))
 
     # Forward context
-    send_ids, send_counts, send_offsets, ctx = strat.partition_and_sort_ids(
-        prep,
-        vocab_size=4,
-        num_shards=1,
-        mode=sharding.ShardingMode.MOD,
+    ((ids, counts, offsets, ctx),) = strat.partition_and_sort_ids(
+        [strategy.PartitionInput(strat, prep, 4, 1, sharding.ShardingMode.MOD)]
     )
-    _, routing_info = strat.scatter_ids(
-        send_ids, send_counts, send_offsets, embedding_dim=2, sharded_axis=""
+    ((_, routing_info),) = strat.scatter_ids(
+        [strategy.ScatterInput(strat, ids, counts, offsets, embedding_dim=2)]
     )
 
     # Backward Stage 5: local gradient reduction
-    grad_vectors = strat.local_gradient_reduction(
-        grad_output, prep, ctx, combiner="sum"
+    (grad_vectors,) = strat.local_gradient_reduction(
+        [strategy.GradientInput(strat, grad_output, prep, ctx, combiner="sum")]
     )
     # Backward Stage 4: exchange gradients
-    routed_grads, routed_indices = strat.exchange_gradient_vectors(
-        grad_vectors, routing_info, sharded_axis=""
+    ((routed_grads, routed_indices),) = strat.exchange_gradient_vectors(
+        [strategy.ExchangeInput(strat, grad_vectors, routing_info)]
     )
 
     opt = sgd.SGD(learning_rate=0.1)
     opt_state = opt.init(table)
 
     # Backward Stage 3: fused scatter and optimizer update
-    new_table, _ = strat.fused_scatter_and_optimizer_update(
-        table, opt_state, routed_indices, routed_grads, opt
-    )
+    ((new_table, _),) = strat.fused_scatter_and_optimizer_update([
+        strategy.UpdateInput(
+            strat, table, opt_state, routed_indices, routed_grads, opt
+        )
+    ])
 
     expected_table = np.array(
         [[9.9, 9.9], [19.8, 19.8], [29.9, 29.9], [39.8, 39.8]],

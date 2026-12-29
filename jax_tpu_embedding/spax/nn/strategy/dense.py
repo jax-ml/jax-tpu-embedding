@@ -13,7 +13,8 @@
 # limitations under the License.
 """SPAX dense embedding lookup strategy."""
 
-from typing import override
+from collections.abc import Sequence
+from typing import Self, override
 
 import jax
 import jax.numpy as jnp
@@ -85,44 +86,54 @@ class DenseLookupStrategy(base.LookupStrategy):
         segment_ids=segment_ids,
     )
 
+  @classmethod
+  @override
   def partition_and_sort_ids(
-      self,
-      inputs: base.PreparedInputs,
-      vocab_size: int | None = None,
-      num_shards: int | None = None,
-      mode: sharding.ShardingMode | str = sharding.ShardingMode.MOD,
+      cls, batch: Sequence[base.PartitionInput[Self]]
+  ) -> Sequence[tuple[jax.Array, jax.Array, jax.Array, base.StrategyContext]]:
+    return [cls._partition_one(item) for item in batch]
+
+  @classmethod
+  def _partition_one(
+      cls, item: base.PartitionInput[Self]
   ) -> tuple[jax.Array, jax.Array, jax.Array, base.StrategyContext]:
     """Stage 1: Computes target shard, local ID, and send offsets."""
-    raw_indices = inputs.indices
+    raw_indices = item.inputs.indices
     if not isinstance(raw_indices, jax.Array):
       raise TypeError(
-          f"{type(self).__name__} expects array indices, got"
+          f"{cls.__name__} expects array indices, got"
           f" {type(raw_indices).__name__}."
       )
     sorted_local_ids, send_counts, send_offsets, sort_idx = (
         sharding.partition_and_sort_ids(
             raw_indices,
-            vocab_size=vocab_size,
-            num_shards=num_shards,
-            mode=mode,
+            vocab_size=item.vocab_size,
+            num_shards=item.num_shards,
+            mode=item.mode,
         )
     )
     context = base.StrategyContext(sort_idx=sort_idx)
     return sorted_local_ids, send_counts, send_offsets, context
 
+  @classmethod
+  @override
   def scatter_ids(
-      self,
-      send_ids: jax.Array,
-      send_counts: jax.Array | None = None,
-      send_offsets: jax.Array | None = None,
-      embedding_dim: int = 0,
-      sharded_axis: str | tuple[str, ...] = "",
+      cls, batch: Sequence[base.ScatterInput[Self]]
+  ) -> Sequence[tuple[jax.Array, base.RaggedA2ARoutingInfo]]:
+    return [cls._scatter_one(item) for item in batch]
+
+  @classmethod
+  def _scatter_one(
+      cls, item: base.ScatterInput[Self]
   ) -> tuple[jax.Array, base.RaggedA2ARoutingInfo]:
-    """Stage 2 (All-to-All): Coordinates metadata and exchanges IDs with shard owners."""
-    del embedding_dim  # Ids and metadata travel as `T(8)` rows of any width.
+    """Exchanges ID counts, offsets, and IDs with shard owners."""
+    send_ids = item.send_ids
+    send_counts = item.send_counts
+    send_offsets = item.send_offsets
+    sharded_axis = item.sharded_axis
     if send_counts is None or send_offsets is None:
       raise ValueError(
-          f"{type(self).__name__}.scatter_ids requires `send_counts` and"
+          f"{cls.__name__}.scatter_ids requires `send_counts` and"
           " `send_offsets` from `partition_and_sort_ids`."
       )
     num_shards = send_counts.shape[0]
@@ -199,24 +210,27 @@ class DenseLookupStrategy(base.LookupStrategy):
     )
     return received_ids, routing_info
 
+  @classmethod
+  @override
   def gather_vectors(
-      self,
-      table: jax.Array,
-      received_ids: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
-    """Stage 3: Local SparseCore gather on the shard owner."""
-    del routing_info, combiner
-    return primitives.sc_gather(table, received_ids)
+      cls, batch: Sequence[base.GatherInput[Self]]
+  ) -> Sequence[jax.Array]:
+    return [
+        primitives.sc_gather(item.table, item.received_ids) for item in batch
+    ]
 
+  @classmethod
+  @override
   def exchange_vectors(
-      self,
-      gathered_vectors: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      sharded_axis: str | tuple[str, ...] = "",
-  ) -> jax.Array:
+      cls, batch: Sequence[base.ExchangeInput[Self]]
+  ) -> Sequence[jax.Array]:
+    return [cls._exchange_one(item) for item in batch]
+
+  @classmethod
+  def _exchange_one(cls, item: base.ExchangeInput[Self]) -> jax.Array:
     """Stage 4 (All-to-All): Routes gathered vectors back to origin devices."""
+    gathered_vectors = item.vectors
+    routing_info = item.routing_info
     if routing_info is None or routing_info.recv_offsets is None:
       return gathered_vectors
 
@@ -233,20 +247,22 @@ class DenseLookupStrategy(base.LookupStrategy):
         base.require(routing_info, "recv_counts"),
         base.require(routing_info, "to_origin_output_offsets"),
         base.require(routing_info, "send_counts"),
-        sharded_axis=sharded_axis,
+        sharded_axis=item.sharded_axis,
     )
 
+  @classmethod
+  @override
   def reduce_vectors(
-      self,
-      returned_vectors: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-      table_dtype: jax.typing.DTypeLike | None = None,
-  ) -> jax.Array:
-    """Stage 5: Reduces/pools returned vectors into activations [batch_size, dim]."""
-    del table_dtype
+      cls, batch: Sequence[base.ReduceInput[Self]]
+  ) -> Sequence[jax.Array]:
+    return [cls._reduce_one(item) for item in batch]
 
+  @classmethod
+  def _reduce_one(cls, item: base.ReduceInput[Self]) -> jax.Array:
+    """Restores ID order and pools vectors into one row per sample."""
+    returned_vectors = item.returned_vectors
+    inputs = item.inputs
+    context = item.context
     if context.sort_idx is None:
       restored_vectors = returned_vectors
     else:
@@ -264,16 +280,21 @@ class DenseLookupStrategy(base.LookupStrategy):
         restored_vectors,
         indices_are_sorted=True,
     )
-    return activations / combiner_lib.get_combiner_scale(combiner, valency)
+    return activations / combiner_lib.get_combiner_scale(item.combiner, valency)
 
+  @classmethod
+  @override
   def local_gradient_reduction(
-      self,
-      grad_output: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
-    """Backward Stage 5: Backprops through combiner to unpool gradient vectors."""
+      cls, batch: Sequence[base.GradientInput[Self]]
+  ) -> Sequence[jax.Array]:
+    return [cls._local_gradient_one(item) for item in batch]
+
+  @classmethod
+  def _local_gradient_one(cls, item: base.GradientInput[Self]) -> jax.Array:
+    """Unpools gradients and restores the sort order used during routing."""
+    grad_output = item.grad_output
+    inputs = item.inputs
+    context = item.context
     sort_idx = context.sort_idx
     if inputs.segment_ids is None:
       return (
@@ -284,20 +305,27 @@ class DenseLookupStrategy(base.LookupStrategy):
 
     valency = inputs.segment_ids.shape[0] // max(grad_output.shape[0], 1)
     grad_scaled = grad_output / combiner_lib.get_combiner_scale(
-        combiner, valency
+        item.combiner, valency
     )
     grad_vectors = primitives.sc_gather(grad_scaled, inputs.segment_ids)
     if sort_idx is None:
       return grad_vectors
     return primitives.sc_gather(grad_vectors, sort_idx)
 
+  @classmethod
+  @override
   def exchange_gradient_vectors(
-      self,
-      grad_vectors: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      sharded_axis: str | tuple[str, ...] = "",
+      cls, batch: Sequence[base.ExchangeInput[Self]]
+  ) -> Sequence[tuple[jax.Array, jax.Array]]:
+    return [cls._exchange_gradients_one(item) for item in batch]
+
+  @classmethod
+  def _exchange_gradients_one(
+      cls, item: base.ExchangeInput[Self]
   ) -> tuple[jax.Array, jax.Array]:
     """Backward Stage 4 (All-to-All): Routes gradients back to shard owners."""
+    grad_vectors = item.vectors
+    routing_info = item.routing_info
     if routing_info is None:
       return grad_vectors, jnp.arange(grad_vectors.shape[0])
 
@@ -322,7 +350,7 @@ class DenseLookupStrategy(base.LookupStrategy):
         base.require(routing_info, "send_counts"),
         base.require(routing_info, "to_owner_output_offsets"),
         base.require(routing_info, "recv_counts"),
-        sharded_axis=sharded_axis,
+        sharded_axis=item.sharded_axis,
     )
 
     sort_idx = jnp.argsort(received_ids)

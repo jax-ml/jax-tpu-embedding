@@ -13,13 +13,13 @@
 # limitations under the License.
 """SPAX serving embedding lookup strategy backed by the fused Pallas kernel."""
 
-from typing import cast, override
+from collections.abc import Sequence
+from typing import Self, cast, override
 
 import jax
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import kernels
 from jax_tpu_embedding.spax.nn import combiner as combiner_lib
-from jax_tpu_embedding.spax.nn import sharding
 from jax_tpu_embedding.spax.nn.strategy import base
 from jax_tpu_embedding.spax.nn.strategy import serving
 
@@ -179,15 +179,12 @@ class PallasServingLookupStrategy(serving.ServingLookupStrategy):
     )
 
   @override
-  def partition_and_sort_ids(
-      self,
-      inputs: base.PreparedInputs,
-      vocab_size: int | None = None,
-      num_shards: int | None = None,
-      mode: sharding.ShardingMode | str = sharding.ShardingMode.MOD,
+  def _partition_one(
+      self, item: base.PartitionInput[Self]
   ) -> tuple[jax.Array, None, None, base.StrategyContext]:
-    """Stage 1: Validates local execution and forwards normalized inputs."""
-    del mode
+    """Validates local execution and forwards normalized inputs."""
+    num_shards = item.num_shards
+    vocab_size = item.vocab_size
     if num_shards is not None and num_shards > 1:
       raise ValueError(
           "PallasServingLookupStrategy does not support sharded tables (got"
@@ -202,37 +199,26 @@ class PallasServingLookupStrategy(serving.ServingLookupStrategy):
           f"PallasServingLookupStrategy vocab_size ({self.vocab_size}) must"
           f" match table.shape[0] ({vocab_size})."
       )
-    gather_ids, _, gains, _, _ = _unpack(inputs.indices)
+    gather_ids, _, gains, _, _ = _unpack(item.inputs.indices)
     return gather_ids, None, None, base.StrategyContext(gains=gains)
 
+  @classmethod
   @override
   def gather_vectors(
-      self,
-      table: jax.Array,
-      received_ids: jax.Array,
-      routing_info: base.RaggedA2ARoutingInfo | None = None,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
+      cls, batch: Sequence[base.GatherInput[Self]]
+  ) -> Sequence[jax.Array]:
     """Stage 3: Defers table gather to the fused kernel in `reduce_vectors`."""
     # Pass the table through unchanged so `reduce_vectors` runs the fused
     # gather-pool-normalize kernel without materializing an unpooled HBM buffer.
-    del received_ids, routing_info, combiner
-    return table
+    return [item.table for item in batch]
 
   @override
-  def reduce_vectors(
-      self,
-      returned_vectors: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-      table_dtype: jax.typing.DTypeLike | None = None,
-  ) -> jax.Array:
-    """Stage 5: Executes fused SparseCore Pallas gather, pooling, and norm."""
-    del context, table_dtype
-    combiner_enum = combiner_lib.Combiner(combiner)
+  def _reduce_one(self, item: base.ReduceInput[Self]) -> jax.Array:
+    """Runs fused Pallas gather, pooling, and normalization for one table."""
+    returned_vectors = item.returned_vectors
+    combiner_enum = combiner_lib.Combiner(item.combiner)
     gather_ids, scatter_ids, gains, row_lengths, row_splits = _unpack(
-        inputs.indices
+        item.inputs.indices
     )
     if scatter_ids is not None:
       raise ValueError(

@@ -13,7 +13,7 @@
 # limitations under the License.
 """SPAX ragged embedding lookup strategy."""
 
-from typing import override
+from typing import Self, override
 
 import jax
 import jax.numpy as jnp
@@ -84,15 +84,15 @@ class RaggedLookupStrategy(dense.DenseLookupStrategy):
         segment_ids=segment_ids,
     )
 
+  @classmethod
   @override
-  def partition_and_sort_ids(
-      self,
-      inputs: base.PreparedInputs,
-      vocab_size: int | None = None,
-      num_shards: int | None = None,
-      mode: sharding.ShardingMode | str = sharding.ShardingMode.MOD,
+  def _partition_one(
+      cls, item: base.PartitionInput[Self]
   ) -> tuple[jax.Array, jax.Array, jax.Array, base.StrategyContext]:
     """Stage 1: Partitions ragged IDs across shards and records row lengths."""
+    inputs = item.inputs
+    vocab_size = item.vocab_size
+    num_shards = item.num_shards
     if num_shards is None:
       num_shards = 1
     if vocab_size is None:
@@ -106,7 +106,7 @@ class RaggedLookupStrategy(dense.DenseLookupStrategy):
 
     sorted_local_ids, send_counts, send_offsets, sort_idx = (
         sharding.partition_and_sort_ids(
-            values, vocab_size=vocab_size, num_shards=num_shards, mode=mode
+            values, vocab_size=vocab_size, num_shards=num_shards, mode=item.mode
         )
     )
     context = base.StrategyContext(
@@ -115,17 +115,14 @@ class RaggedLookupStrategy(dense.DenseLookupStrategy):
     )
     return sorted_local_ids, send_counts, send_offsets, context
 
+  @classmethod
   @override
-  def reduce_vectors(
-      self,
-      returned_vectors: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-      table_dtype: jax.typing.DTypeLike | None = None,
-  ) -> jax.Array:
-    """Stage 5: Reduces ragged embedding vectors by segment_id with combiner scaling."""
-    del table_dtype
+  def _reduce_one(cls, item: base.ReduceInput[Self]) -> jax.Array:
+    """Restores ID order and pools vectors into one row per sample."""
+    returned_vectors = item.returned_vectors
+    inputs = item.inputs
+    context = item.context
+    combiner = item.combiner
     sort_idx = context.sort_idx
     if sort_idx is not None:
       inv_sort_idx = jnp.argsort(sort_idx)
@@ -159,16 +156,14 @@ class RaggedLookupStrategy(dense.DenseLookupStrategy):
       case _:
         raise ValueError(f"Unsupported combiner: {combiner}")
 
+  @classmethod
   @override
-  def local_gradient_reduction(
-      self,
-      grad_output: jax.Array,
-      inputs: base.PreparedInputs,
-      context: base.StrategyContext,
-      combiner: combiner_lib.Combiner | str = combiner_lib.Combiner.SUM,
-  ) -> jax.Array:
+  def _local_gradient_one(cls, item: base.GradientInput[Self]) -> jax.Array:
     """Backward Stage 5: Unpools gradient vectors across ragged segment IDs."""
-
+    grad_output = item.grad_output
+    inputs = item.inputs
+    context = item.context
+    combiner = item.combiner
     combiner_enum = (
         combiner_lib.Combiner(combiner)
         if isinstance(combiner, str)
