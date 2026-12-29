@@ -122,8 +122,12 @@ def sc_sparse_gather(
     2D array of shape ``[indices.shape[0], dim]`` holding the gathered rows
     packed contiguously across CSR rows.
   """
-  indices = jnp.atleast_1d(jnp.squeeze(indices))
-  row_ptrs = jnp.atleast_1d(jnp.squeeze(row_ptrs))
+  # `jnp.squeeze` without an axis does not support symbolic (polymorphic) dims,
+  # so leave 1-D inputs as-is.
+  if indices.ndim != 1:
+    indices = jnp.atleast_1d(jnp.squeeze(indices))
+  if row_ptrs.ndim != 1:
+    row_ptrs = jnp.atleast_1d(jnp.squeeze(row_ptrs))
   if max_non_zeroes_per_row is None:
     max_nnz = int(indices.shape[0] // row_ptrs.shape[0])
   else:

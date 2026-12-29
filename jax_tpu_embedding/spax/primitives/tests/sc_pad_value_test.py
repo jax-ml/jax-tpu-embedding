@@ -11,11 +11,15 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Verifies `sc_gather` / `sc_scatter` pad_value numerics, autodiff, and hints."""
+"""Verifies SC primitive pad_value, autodiff, hints, and symbolic export."""
+
+import functools
+import math
 
 from absl.testing import absltest
 from absl.testing import parameterized
 import jax
+import jax.export
 import jax.numpy as jnp
 from jax_tpu_embedding.spax import primitives
 import numpy as np
@@ -213,6 +217,125 @@ class ScPadValueTest(parameterized.TestCase):
       jax.grad(lambda op, upd: overwrite_fn(op, upd).sum(), argnums=(0, 1))(
           operand, updates
       )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="1d_add",
+          operand_shape=(4,),
+          updates_tail=(),
+          mode="add",
+      ),
+      dict(
+          testcase_name="2d_overwrite",
+          operand_shape=(4, 2),
+          updates_tail=(2,),
+          mode="overwrite",
+      ),
+  )
+  def test_sc_scatter_exports_with_symbolic_indices(
+      self, operand_shape, updates_tail, mode
+  ):
+    (num_ids,) = jax.export.symbolic_shape("n")
+    exported = jax.export.export(
+        jax.jit(functools.partial(primitives.sc_scatter, mode=mode)),
+        platforms=["cpu"],
+    )(
+        jax.ShapeDtypeStruct(operand_shape, jnp.float32),
+        jax.ShapeDtypeStruct((num_ids,), jnp.int32),
+        jax.ShapeDtypeStruct((num_ids, *updates_tail), jnp.float32),
+    )
+    self.assertEqual(exported.out_avals[0].shape, operand_shape)
+
+    operand = jnp.zeros(operand_shape, dtype=jnp.float32)
+    sample_ids = ([2, 0, 2], [1]) if mode == "add" else ([2, 0, 3], [1])
+    for ids_list in sample_ids:
+      ids = jnp.array(ids_list, dtype=jnp.int32)
+      updates = jnp.arange(
+          1, len(ids_list) * math.prod(updates_tail) + 1, dtype=jnp.float32
+      ).reshape((len(ids_list), *updates_tail))
+      actual = exported.call(operand, ids, updates)
+      expected = (
+          operand.at[ids].set(updates)
+          if mode == "overwrite"
+          else operand.at[ids].add(updates)
+      )
+      np.testing.assert_array_equal(actual, expected)
+
+  def test_sc_bincount_exports_with_symbolic_inputs(self):
+    (num_ids,) = jax.export.symbolic_shape("n")
+    exported = jax.export.export(
+        jax.jit(lambda x: primitives.sc_bincount(x, length=4)),
+        platforms=["cpu"],
+    )(jax.ShapeDtypeStruct((num_ids,), jnp.int32))
+    for ids_list in ([1, 3, 1], [2]):
+      ids = jnp.array(ids_list, dtype=jnp.int32)
+      np.testing.assert_array_equal(
+          exported.call(ids),
+          jnp.bincount(ids, length=4),
+      )
+
+  def test_sc_bincount_weighted_exports_with_symbolic_inputs(self):
+    (num_ids,) = jax.export.symbolic_shape("n")
+    exported = jax.export.export(
+        jax.jit(lambda x, w: primitives.sc_bincount(x, weights=w, length=4)),
+        platforms=["cpu"],
+    )(
+        jax.ShapeDtypeStruct((num_ids,), jnp.int32),
+        jax.ShapeDtypeStruct((num_ids,), jnp.float32),
+    )
+    for ids_list, weights_list in (
+        ([1, 3, 1], [0.5, 2.0, 1.5]),
+        ([2], [3.0]),
+    ):
+      ids = jnp.array(ids_list, dtype=jnp.int32)
+      weights = jnp.array(weights_list, dtype=jnp.float32)
+      np.testing.assert_allclose(
+          exported.call(ids, weights),
+          jnp.bincount(ids, weights=weights, length=4),
+      )
+
+  def test_sc_sparse_gather_exports_with_symbolic_indices(self):
+    num_rows, num_ids = jax.export.symbolic_shape("r, n")
+    exported = jax.export.export(
+        jax.jit(
+            functools.partial(
+                primitives.sc_sparse_gather, max_non_zeroes_per_row=8
+            )
+        ),
+        platforms=["tpu"],
+        disabled_checks=(
+            jax.export.DisabledSafetyCheck.custom_call("SparseGather"),
+        ),
+    )(
+        jax.ShapeDtypeStruct((16, 4), jnp.float32),
+        jax.ShapeDtypeStruct((num_rows,), jnp.int32),
+        jax.ShapeDtypeStruct((num_ids,), jnp.int32),
+    )
+    self.assertEqual(str(exported.out_avals[0].shape), "(n, 4)")
+    self.assertIn("SparseGather", exported.mlir_module())
+
+  def test_squeezes_non_1d_inputs(self):
+    operand = jnp.zeros((4,), dtype=jnp.float32)
+    ids_2d = jnp.array([[1], [3], [1]], dtype=jnp.int32)
+    weights_2d = jnp.array([[0.5], [2.0], [1.5]], dtype=jnp.float32)
+
+    scattered = primitives.sc_scatter(
+        operand, ids_2d, jnp.array([1.0, 2.0, 3.0], dtype=jnp.float32)
+    )
+    np.testing.assert_array_equal(scattered, [0.0, 4.0, 0.0, 2.0])
+
+    counts = primitives.sc_bincount(ids_2d, weights=weights_2d, length=4)
+    np.testing.assert_allclose(counts, [0.0, 2.0, 0.0, 2.0])
+
+    out_aval = jax.eval_shape(
+        functools.partial(
+            primitives.sc_sparse_gather, max_non_zeroes_per_row=8
+        ),
+        jax.ShapeDtypeStruct((16, 4), jnp.float32),
+        jax.ShapeDtypeStruct((8, 1), jnp.int32),
+        jax.ShapeDtypeStruct((16, 1), jnp.int32),
+    )
+    self.assertEqual(out_aval.shape, (16, 4))
 
 
 if __name__ == "__main__":

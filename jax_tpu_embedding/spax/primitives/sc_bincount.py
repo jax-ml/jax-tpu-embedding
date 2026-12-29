@@ -60,10 +60,13 @@ def sc_bincount(
   elif minlength > length:
     length = minlength
 
-  x = jnp.atleast_1d(jnp.squeeze(x))
+  # `jnp.squeeze` without an axis does not support symbolic (polymorphic) dims,
+  # so leave 1-D inputs as-is.
+  if x.ndim != 1:
+    x = jnp.atleast_1d(jnp.squeeze(x))
   if weights is None:
-    weights = jnp.ones(x.shape, dtype=jnp.int32)
-  else:
+    weights = jnp.ones_like(x, dtype=jnp.int32)
+  elif weights.ndim != 1:
     weights = jnp.atleast_1d(jnp.squeeze(weights))
 
   operand = jnp.zeros((length,), dtype=weights.dtype)
