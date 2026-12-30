@@ -386,7 +386,7 @@ def _input_placeholder(
   return _create_sharded_array(sharding, x)
 
 
-def _create_output_arrays(spec: jax.ShapeDtypeStruct):
+def _create_output_arrays(spec: jax.ShapeDtypeStruct) -> jax.Array:
   """Takes a spec and creates a zero array of the same sharding and shape."""
   if (
       jnp.dtype(spec) == jax.dtypes.float0

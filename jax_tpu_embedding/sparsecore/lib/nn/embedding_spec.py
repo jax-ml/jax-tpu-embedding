@@ -18,7 +18,7 @@ from __future__ import annotations
 import abc
 import dataclasses
 import inspect
-from typing import Any, Callable, Generic, NamedTuple, Sequence, TypeAlias, TypeVar, override
+from typing import Callable, Generic, NamedTuple, Sequence, TypeAlias, TypeVar, override
 
 from flax import struct
 import jax
@@ -68,7 +68,7 @@ class CallablePlaceholder:
     """Initializes the instance."""
     self.tag = tag
 
-  def __call__(self, *args: Any, **kwargs: Any) -> jax.typing.ArrayLike:
+  def __call__(self, *args: object, **kwargs: object) -> jax.typing.ArrayLike:
     raise RuntimeError(
         f"CallablePlaceholder '{self.tag}' cannot be evaluated during model"
         " execution. It is intended only for spec inspection and table"
@@ -248,7 +248,7 @@ class OptimizerSpec(metaclass=abc.ABCMeta):
       learning_rate: LearningRate,
   ) -> OptimizerSpec:
     """Reconstructs an OptimizerSpec instance from float_params, bool_params, and learning_rate."""
-    kwargs: dict[str, Any] = {"learning_rate": learning_rate}
+    kwargs: dict[str, LearningRate | bool] = {"learning_rate": learning_rate}
     for param in cls._float_params:
       if param in float_params:
         kwargs[param] = float(float_params[param])
@@ -1125,7 +1125,7 @@ class TableSpec:
       init=False, default=False, compare=False
   )
 
-  def __setattr__(self, name: str, value: Any):
+  def __setattr__(self, name: str, value: object) -> None:
     # These attributes are allowed to be modified after stacking because
     # they are part of the stacking process itself (which sets
     # `stacked_table_spec` and `setting_in_stack`), or are used to update
