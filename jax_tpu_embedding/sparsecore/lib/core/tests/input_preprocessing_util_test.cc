@@ -1383,6 +1383,32 @@ TEST(InputPreprocessingUtilTest,
   mock_log.StopCapturingLogs();
 }
 
+TEST(ExtractedCooTensorsDeathTest, RejectsInvalidScBatchSizeOrRowId) {
+  std::vector<CooFormat> coos = {CooFormat(0, 0, 1.0f)};
+  EXPECT_DEATH(ExtractedCooTensors(/*num_sc_per_device=*/0,
+                                   /*batch_size_for_device=*/8, coos),
+               "Check failed: num_sc_per_device > 0");
+  EXPECT_DEATH(ExtractedCooTensors(/*num_sc_per_device=*/3,
+                                   /*batch_size_for_device=*/6, coos),
+               "has_single_bit");
+  EXPECT_DEATH(ExtractedCooTensors(/*num_sc_per_device=*/4,
+                                   /*batch_size_for_device=*/5, coos),
+               "batch_size_for_device % num_sc_per_device == 0");
+  EXPECT_DEATH(ExtractedCooTensors(/*num_sc_per_device=*/4,
+                                   /*batch_size_for_device=*/0, coos),
+               "Check failed: batch_size_per_sc > 0");
+  std::vector<CooFormat> negative_row_coos = {CooFormat(-1, 0, 1.0f)};
+  EXPECT_DEATH(ExtractedCooTensors(/*num_sc_per_device=*/4,
+                                   /*batch_size_for_device=*/4,
+                                   negative_row_coos),
+               "Check failed: coo.row_id >= 0");
+  std::vector<CooFormat> out_of_range_row_coos = {CooFormat(4, 0, 1.0f)};
+  EXPECT_DEATH(ExtractedCooTensors(/*num_sc_per_device=*/4,
+                                   /*batch_size_for_device=*/4,
+                                   out_of_range_row_coos),
+               "Check failed: sc_id < num_sc_per_device");
+}
+
 }  // namespace
 
 }  // namespace jax_sc_embedding

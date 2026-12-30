@@ -16,7 +16,6 @@
 
 #include <algorithm>
 #include <bitset>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -325,6 +324,12 @@ struct ExtractedCooTensorsT {
       : batch_size_for_device(batch_size_for_device),
         combiner_(RowCombiner::kSum),
         has_variable_weights_(false) {
+    CHECK_GT(num_sc_per_device, 0);
+    CHECK(absl::has_single_bit(static_cast<uint32_t>(num_sc_per_device)));
+    CHECK_EQ(batch_size_for_device % num_sc_per_device, 0);
+    const int batch_size_per_sc = batch_size_for_device / num_sc_per_device;
+    CHECK_GT(batch_size_per_sc, 0);
+
     // Check if any of the gains are not 1.0 and compute max col_id for
     // KeyLayout<int64_t>.
     int64_t max_col_id = 0;
@@ -336,12 +341,10 @@ struct ExtractedCooTensorsT {
     }
 
     per_sc_tensors_av.reserve(num_sc_per_device);
-    int batch_size_per_sc =
-        num_sc_per_device > 0 ? batch_size_for_device / num_sc_per_device : 0;
-    const int num_sc_bits =
-        num_sc_per_device > 0 ? std::log2(num_sc_per_device) : 0;
-    key_layout_ = KeyLayout<ColIdT>::Make(static_cast<uint32_t>(num_sc_bits),
-                                          max_col_id >> num_sc_bits);
+    const uint32_t num_sc_bits =
+        absl::countr_zero(static_cast<uint32_t>(num_sc_per_device));
+    key_layout_ =
+        KeyLayout<ColIdT>::Make(num_sc_bits, max_col_id >> num_sc_bits);
     for (int i = 0; i < num_sc_per_device; ++i) {
       per_sc_tensors_av.push_back(
           tsl::MakeUnconstructedAsyncValueRef<
@@ -357,7 +360,9 @@ struct ExtractedCooTensorsT {
 
     // Add all the coos to the extracted coo tensors.
     for (const auto& coo : coos) {
-      int sc_id = coo.row_id / batch_size_per_sc;
+      CHECK_GE(coo.row_id, 0);
+      const int sc_id = coo.row_id / batch_size_per_sc;
+      CHECK_LT(sc_id, num_sc_per_device);
       if (has_variable_weights_) {
         per_sc_tensors_av[sc_id].get().ids.push_back(
             {.col_id = coo.col_id, .row_id = coo.row_id});
