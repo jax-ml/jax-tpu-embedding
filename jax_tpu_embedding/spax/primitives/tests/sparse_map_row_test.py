@@ -470,13 +470,21 @@ class SparseMapRowTest(absltest.TestCase):
         unused_unique_ids,
         activation_vectors,
     ):
+      # Guard padded -1 indices before gathering and zero their outputs.
+      valid_mask = reverse_index != -1
+      safe_reverse_index = jnp.where(valid_mask, reverse_index, 0)
       # Gather activation vectors.
-      gathered_vectors = sc_gather(activation_vectors, reverse_index)
+      gathered_vectors = sc_gather(activation_vectors, safe_reverse_index)
       # Apply gains to activation vectors.
       broadcasted_gains = jax.lax.broadcast_in_dim(
           gains, gathered_vectors.shape, broadcast_dimensions=(0,)
       )
-      weighted_vectors = gathered_vectors * broadcasted_gains
+      broadcasted_mask = jax.lax.broadcast_in_dim(
+          valid_mask, gathered_vectors.shape, broadcast_dimensions=(0,)
+      )
+      weighted_vectors = jnp.where(
+          broadcasted_mask, gathered_vectors * broadcasted_gains, 0.0
+      )
       return indices, weighted_vectors
 
     # Simulated reverse index for testing.
