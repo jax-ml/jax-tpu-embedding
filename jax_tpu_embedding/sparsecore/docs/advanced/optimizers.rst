@@ -32,6 +32,63 @@ function, ``create_optimizer_for_sc_model``, which applies a given ``optax`` opt
 model's other parameters, while ensuring the specialized ``...OptimizerSpec`` logic is used for
 the embedding tables.
 
+Custom Optimizers
+-----------------
+
+For update rules not covered by the built-in specs, use
+:class:`CustomOptimizerSpec` to supply a Python function
+(``custom_computation_fn``) or a ``stablehlo`` module that executes the
+fused per-row update on SparseCore. Configure slot state with
+``slot_variable_initializers_tuple`` and optional ``slot_shapes``
+(``SlotShape``), and pass extra scalar parameters after the learning rate
+via ``hyperparameters``.
+
+Slot Variables
+--------------
+
+Each optimizer stores its per-table state in a ``NamedTuple`` of slot
+arrays alongside the embedding table inside ``EmbeddingVariables``.
+
+.. autosummary::
+    SGDSlotVariables
+    AdagradSlotVariables
+    AdagradMomentumSlotVariables
+    AdamSlotVariables
+    F2ASlotVariables
+    FTRLSlotVariables
+    LaPropSlotVariables
+
+.. autoclass:: SGDSlotVariables
+   :members:
+
+.. autoclass:: AdagradSlotVariables
+   :members:
+
+.. autoclass:: AdagradMomentumSlotVariables
+   :members:
+
+.. autoclass:: AdamSlotVariables
+   :members:
+
+.. autoclass:: F2ASlotVariables
+   :members:
+
+.. autoclass:: FTRLSlotVariables
+   :members:
+
+.. autoclass:: LaPropSlotVariables
+   :members:
+
+Weight Clamping (``embedding_var_limits``)
+------------------------------------------
+
+To clamp embedding weights after the optimizer update, pass
+``embedding_var_limits`` to ``tpu_sparse_dense_matmul_grad`` as a mapping
+from stacked table name to ``(min_value, max_value)`` tuples (use ``None``
+for an unbounded side). When ``embedding_var_limits`` is provided with
+built-in optimizers, include an entry for every stacked table (such as
+``(None, None)`` for unconstrained tables).
+
 API
 ---
 
@@ -40,6 +97,8 @@ API
     AdagradMomentumOptimizerSpec
     AdagradOptimizerSpec
     AdamOptimizerSpec
+    CustomOptimizerSpec
+    F2AOptimizerSpec
     FTRLOptimizerSpec
     LaPropOptimizerSpec
     SGDOptimizerSpec
@@ -54,6 +113,12 @@ API
    :members:
 
 .. autoclass:: AdamOptimizerSpec
+   :members:
+
+.. autoclass:: CustomOptimizerSpec
+   :members:
+
+.. autoclass:: F2AOptimizerSpec
    :members:
 
 .. autoclass:: FTRLOptimizerSpec
