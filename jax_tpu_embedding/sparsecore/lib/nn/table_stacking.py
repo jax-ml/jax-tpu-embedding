@@ -1160,8 +1160,11 @@ def _stack_and_shard_feature_table(
 
   # stack tables to create the final stacked table
   tbl_stacked_3d = jax.numpy.concatenate(sharded_tables, axis=1)
+  def _reshape_stacked(x: jax.Array) -> jax.Array:
+    return x.reshape(-1, stacked_table_specs.stack_embedding_dim)
+
   tbl_stacked = jax.jit(
-      lambda x: x.reshape(-1, stacked_table_specs.stack_embedding_dim),
+      _reshape_stacked,
       in_shardings=tbl_stacked_3d.sharding,
       out_shardings=tbl_stacked_3d.sharding,
   )(tbl_stacked_3d)

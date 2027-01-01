@@ -19,7 +19,6 @@ import shutil
 import tempfile
 import time
 import typing
-from typing import Any
 
 from absl import logging
 from etils import epath
@@ -512,11 +511,18 @@ def convert_cross_topology_checkpoint(
   start_time = time.time()
 
   if 'value' in restored_embedding:
-    actual_tables_dict = restored_embedding['value']
+    value = restored_embedding['value']
+    if not isinstance(value, dict):
+      raise TypeError(
+          f"Expected 'value' in embedding_table to be a dict, got {type(value)}"
+      )
+    actual_tables_dict = value
   else:
     actual_tables_dict = restored_embedding
 
-  stacked_tables_in = {k: ev['table'] for k, ev in actual_tables_dict.items()}
+  stacked_tables_in = {
+      k: _extract_table(ev) for k, ev in actual_tables_dict.items()
+  }
   tables = table_stacking.unstack_and_unshard_stacked_tables(
       stacked_tables_in,
       embedding_spec_proto,
@@ -659,7 +665,7 @@ def _enforce_sharding_and_layout(
 
 
 def _verify_checkpoint_keys(
-    cp_metadata: collections.abc.Mapping[str, Any],
+    cp_metadata: collections.abc.Mapping[str, object],
     expected_keys: collections.abc.Collection[str],
 ) -> None:
   """Verifies that the checkpoint keys match the expected keys."""
@@ -752,14 +758,32 @@ def _get_checkpoint_step(
   return step
 
 
+def _extract_table(ev: object) -> jax.Array:
+  if isinstance(ev, collections.abc.Mapping):
+    table = ev['table']
+    if isinstance(table, jax.Array):
+      return table
+    raise TypeError(f'Expected jax.Array for table, got {type(table)}')
+  if isinstance(ev, embedding.EmbeddingVariables):
+    return ev.table
+  raise TypeError(f'Unexpected embedding variable type: {type(ev)}')
+
+
+def _extract_slot(ev: object) -> object:
+  if isinstance(ev, collections.abc.Mapping):
+    return ev['slot']
+  if isinstance(ev, embedding.EmbeddingVariables):
+    return ev.slot
+  raise TypeError(f'Unexpected embedding variable type: {type(ev)}')
+
+
 def _unstack_slots(
-    restored_embedding: collections.abc.Mapping[str, Any],
+    restored_embedding: collections.abc.Mapping[str, object],
     embedding_spec_proto: embedding_spec_pb2.EmbeddingSpecProto,
-) -> dict[str, Any]:
+) -> dict[str, object]:
   """Unstacks and unshards optimizer slot variables without restacking."""
   source_slots = {
-      k: ev['slot'] if isinstance(ev, dict) else ev.slot
-      for k, ev in restored_embedding.items()
+      k: _extract_slot(ev) for k, ev in restored_embedding.items()
   }
   if not source_slots:
     return {}
@@ -802,15 +826,14 @@ def _unstack_slots(
 
 
 def _unstack_and_restack_slots(
-    restored_embedding: collections.abc.Mapping[str, Any],
+    restored_embedding: collections.abc.Mapping[str, object],
     embedding_spec_proto: embedding_spec_pb2.EmbeddingSpecProto,
     table_specs: dict[str, embedding_spec.TableSpec],
     num_shards: int,
-) -> dict[str, Any]:
+) -> dict[str, object]:
   """Unstacks, unshards, and restacks/reshards optimizer slot variables."""
   source_slots = {
-      k: ev['slot'] if isinstance(ev, dict) else ev.slot
-      for k, ev in restored_embedding.items()
+      k: _extract_slot(ev) for k, ev in restored_embedding.items()
   }
   if not source_slots:
     return {}
@@ -1153,7 +1176,9 @@ def _recompute_target_specs(
   return target_proto, logical_table_specs
 
 
-def _find_embedding_table_in_dict(state_dict: Any) -> dict[str, Any] | None:
+def _find_embedding_table_in_dict(
+    state_dict: object,
+) -> dict[str, object] | None:
   """Recursively searches for the embedding_table subdictionary."""
   if not isinstance(state_dict, dict):
     return None

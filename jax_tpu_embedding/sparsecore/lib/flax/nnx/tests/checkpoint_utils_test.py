@@ -562,6 +562,25 @@ class CheckpointUtilsTest(parameterized.TestCase):
         target_proto.stacked_table_specs[0].activation_mem_bytes_limit, 67108864
     )
 
+  def test_extract_table_and_slot(self) -> None:
+    table = jnp.ones((4, 8))
+    slot = (jnp.zeros((4, 8)),)
+
+    mapping_ev = {'table': table, 'slot': slot}
+    self.assertIs(checkpoint_utils._extract_table(mapping_ev), table)
+    self.assertIs(checkpoint_utils._extract_slot(mapping_ev), slot)
+
+    struct_ev = embedding.EmbeddingVariables(table=table, slot=slot)
+    self.assertIs(checkpoint_utils._extract_table(struct_ev), table)
+    self.assertIs(checkpoint_utils._extract_slot(struct_ev), slot)
+
+    with self.assertRaisesRegex(TypeError, r'Expected jax\.Array for table'):
+      checkpoint_utils._extract_table({'table': 'not_an_array'})
+    with self.assertRaisesRegex(TypeError, r'Unexpected embedding variable'):
+      checkpoint_utils._extract_table('unexpected')
+    with self.assertRaisesRegex(TypeError, r'Unexpected embedding variable'):
+      checkpoint_utils._extract_slot('unexpected')
+
 
 if __name__ == '__main__':
   absltest.main()
